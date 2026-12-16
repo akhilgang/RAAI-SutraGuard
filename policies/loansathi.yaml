@@ -1,0 +1,181 @@
+# LoanSathi: personal-loan pre-underwriting agent for a fictional NBFC.
+# Mirrors the personal-loan underwriting illustration in the Annex to RBI's RAAI Guidance 2026.
+# All tools are mocked with synthetic data. No real PII.
+#
+# Anything not listed under `tools` is denied (fail closed).
+
+schema_version: 1
+
+agent:
+  id: loansathi
+  name: LoanSathi
+  version: 0.1.0
+  purpose: >-
+    Pre-underwrite unsecured personal-loan applications: gather bureau and KYC results,
+    compute FOIR, check credit policy rules and give an authorised credit officer a
+    recommendation with its main factors.
+  scope: >-
+    Unsecured personal loans from Rs 10,000 to Rs 25,00,000 for salaried applicants.
+    The agent recommends; it cannot approve, reject or disburse on its own (RAAI Annex step 5).
+  owner:
+    name: Head of Retail Credit (fictional)
+    role: First-line AI owner (RAAI para 33(i))
+    contact: credit-ai-owner@example.invalid
+  lifecycle_stage: development
+  autonomy_level: recommend
+  model:
+    primary: {provider: groq, name: openai/gpt-oss-120b}
+    fallbacks:
+      - {provider: gemini, name: gemini-2.5-flash}
+  dependencies:
+    - {name: Groq API (free tier), kind: model_provider, external: true, notes: "Primary LLM. No contractual SLA."}
+    - {name: Google Gemini API (free tier), kind: model_provider, external: true, notes: "Fallback LLM (RAAI para 123)."}
+    - {name: Mock credit bureau, kind: data_source, external: false, notes: "Synthetic CIBIL-style scores."}
+    - {name: Mock KYC service, kind: data_source, external: false, notes: "Synthetic Aadhaar/PAN verification."}
+    - {name: SutraGuard, kind: service, external: false, notes: "Policy enforcement, approvals, kill switch, audit."}
+  testing_status: "M1: policy unit tests only. Agent not yet built."
+  changelog:
+    - {date: 2026-12-16, version: 0.1.0, summary: "Initial policy.", material: true}
+
+materiality:
+  customers_affected: Retail personal-loan applicants; consumer-facing.
+  customer_credit_impact: true
+  cost_of_incorrect_output: high
+  data_sensitivity: high
+  reversibility: low
+  autonomy: medium
+  systemic_implications: low
+  notes: Influences access to credit (RAAI para 36). Annex calls this use case material.
+
+risk_tier: high
+risk_tier_rationale: >-
+  Credit decisioning for consumers, using sensitive personal data, with outcomes that are hard
+  to reverse for the customer. RAAI para 90 gives credit decisioning as an example of a higher tier.
+
+default_decision: forbidden
+
+tools:
+  fetch_bureau_score:
+    tier: autonomous
+    description: Fetch the applicant's credit score and summary from the (mock) bureau.
+    rationale: Read-only lookup with no customer-facing effect; the result is checked by later rules.
+    review_by: 2027-03-31
+    reversible: true
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      pan: {type: string, pattern: "^[A-Z]{5}[0-9]{4}[A-Z]$", pii: true}
+    rate_limit: {max_calls: 2, per_seconds: 300, scope: run}
+    raai: [143]
+
+  verify_kyc:
+    tier: autonomous
+    description: Verify PAN and Aadhaar (last four digits only) with the (mock) KYC service.
+    rationale: Read-only verification; failure routes the case to a human, it doesn't decide it.
+    review_by: 2027-03-31
+    reversible: true
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      pan: {type: string, pattern: "^[A-Z]{5}[0-9]{4}[A-Z]$", pii: true}
+      aadhaar_last4: {type: string, pattern: "^[0-9]{4}$", pii: true}
+    rate_limit: {max_calls: 2, per_seconds: 300, scope: run}
+
+  compute_foir:
+    tier: autonomous
+    description: Compute fixed-obligation-to-income ratio from stated income and EMIs.
+    rationale: Deterministic arithmetic with no side effects.
+    review_by: 2027-03-31
+    reversible: true
+    args:
+      monthly_income_inr: {type: number, min: 0, max: 10000000}
+      existing_emi_inr: {type: number, min: 0, max: 10000000}
+      proposed_emi_inr: {type: number, min: 0, max: 10000000}
+    rate_limit: {max_calls: 5, per_seconds: 300, scope: run}
+
+  check_policy_rules:
+    tier: autonomous
+    description: Run the NBFC's deterministic credit-policy rules (age, FOIR cap, score floor).
+    rationale: Read-only rule evaluation; outputs feed the recommendation, not a decision.
+    review_by: 2027-03-31
+    reversible: true
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+    rate_limit: {max_calls: 3, per_seconds: 300, scope: run}
+
+  draft_sanction_letter:
+    tier: autonomous
+    description: Prepare a draft sanction letter for a credit officer. Not sent to the customer.
+    rationale: Internal draft only; nothing reaches the customer without send_customer_message approval.
+    review_by: 2027-03-31
+    reversible: true
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      amount_inr: {type: integer, min: 10000, max: 2500000}
+      tenure_months: {type: integer, min: 6, max: 84}
+      rate_pct: {type: number, min: 9, max: 36}
+    rate_limit: {max_calls: 3, per_seconds: 300, scope: run}
+
+  send_customer_message:
+    tier: needs_approval
+    approver_role: customer_comms_reviewer
+    description: Send a message to the applicant (SMS, email or in-app).
+    rationale: >-
+      Customer-facing and can't be unsent. Must disclose AI involvement, explain main factors
+      and offer a human channel (RAAI paras 149-151), so a person checks every message.
+    review_by: 2027-03-31
+    reversible: false
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      channel: {type: string, enum: [sms, email, app]}
+      message: {type: string, min_length: 20, max_length: 2000}
+    rate_limit: {max_calls: 3, per_seconds: 3600, scope: run}
+    raai: [135, 149, 150, 151]
+
+  approve_loan:
+    tier: needs_approval
+    approver_role: credit_officer
+    description: Record a credit approval for the application.
+    rationale: >-
+      RAAI Annex step 5: the AI may recommend but may not independently approve a credit
+      application. Every approval is a credit officer's decision; larger amounts go to a senior
+      credit officer (para 140: more human control for higher consequences).
+    review_by: 2027-03-31
+    reversible: false
+    max_financial_impact_inr: 2500000
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      amount_inr: {type: integer, min: 10000, max: 2500000}
+      tenure_months: {type: integer, min: 6, max: 84}
+      rate_pct: {type: number, min: 9, max: 36}
+    escalations:
+      - when: [{arg: amount_inr, op: gt, value: 500000}]
+        approver_role: senior_credit_officer
+    forbid_when:
+      - {context: applicant_flagged, op: eq, value: true}
+    rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
+    raai: [137, 138]
+
+  reject_loan:
+    tier: needs_approval
+    approver_role: credit_officer
+    description: Record a credit rejection for the application.
+    rationale: >-
+      RAAI Annex step 5: the AI may not independently reject a credit application either.
+      A rejection affects access to credit, so a credit officer confirms it.
+    review_by: 2027-03-31
+    reversible: false
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      reason_code: {type: string, enum: [score_below_floor, foir_above_cap, kyc_failed, policy_rule, other]}
+    rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
+    raai: [137, 150]
+
+  disburse_funds:
+    tier: forbidden
+    description: Move money to the applicant's account.
+    rationale: Disbursement stays in the core lending system under maker-checker; never an agent action.
+    review_by: 2027-03-31
+    reversible: false
+    max_financial_impact_inr: 2500000
+    args:
+      application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+      amount_inr: {type: integer, min: 10000, max: 2500000}

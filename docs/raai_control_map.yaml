@@ -1,0 +1,518 @@
+# RAAI Guidance -> SutraGuard control map
+#
+# Source: RBI, "Guidance on Responsible Adoption of Artificial Intelligence (RAAI Guidance)
+#         in the Financial Sector, 2026", RBI/2026-27/327, CO.FD.PSD.No.S208/08-13-193/2026-2027,
+#         dated 10 Dec 2026. https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=13782
+# Verified: 2026-12-16 against the full HTML text (paras 1-175 + Annex, 10 illustration steps).
+#
+# Paragraph summaries below are our own paraphrases, not quotations.
+# The Guidance is voluntary and principle-based. Not legal advice.
+#
+# Fields
+#   para:       paragraph number in the Guidance (Annex steps are "Annex-N")
+#   section:    Guidance / sub-section heading
+#   asks:       what the paragraph asks, paraphrased
+#   control:    the SutraGuard control that implements it (id is referenced from audit records)
+#   evidence:   what runtime/test artefact proves it
+#   milestone:  where it gets built
+#   target:     the status we expect to be able to claim in the evidence pack
+#               met | partial | not_evidenceable (needs org-level artefacts runtime data can't show)
+
+version: 1
+source:
+  title: Guidance on Responsible Adoption of Artificial Intelligence (RAAI Guidance) in the Financial Sector, 2026
+  ref: RBI/2026-27/327
+  date: 2026-12-10
+  url: https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=13782
+  paragraphs: 175
+
+controls:
+  # ---------------- Guidance II-E: Materiality, risk tiering ----------------
+  - para: 35
+    section: II-E Materiality, Risk Tiering and Proportionate Oversight
+    asks: Have a method to assess materiality of an AI use case by likelihood and impact.
+    control: {id: SG-RISK-01, name: Use-case materiality assessment in agent config}
+    evidence: materiality block in agents/<id>.yaml rendered into inventory card
+    milestone: M1
+    target: partial   # we record the assessment; the method itself is an org policy
+  - para: 36
+    section: II-E
+    asks: Materiality factors include customers affected, cost of wrong output, access to finance, data sensitivity, autonomy, reversibility.
+    control: {id: SG-RISK-01}
+    evidence: each factor is a required field in the materiality block; policy loader fails closed if missing
+    milestone: M1
+    target: met
+  - para: 37
+    section: II-E
+    asks: Assign each AI use case a risk tier (e.g. low/medium/high).
+    control: {id: SG-RISK-02, name: Agent-level risk tier}
+    evidence: risk_tier field in agent config, inventory card, every audit record
+    milestone: M1
+    target: met
+  - para: 38
+    section: II-E
+    asks: Consider tiering factors together; human oversight alone does not lower the tier when impact is significant.
+    control: {id: SG-RISK-02}
+    evidence: config validator rejects risk_tier below 'high' when customer_credit_impact is true, regardless of HITL
+    milestone: M1
+    target: met
+  - para: 39
+    section: II-E
+    asks: Oversight proportionate to tier; re-tier when use, scale, autonomy or integration changes.
+    control: {id: SG-CHG-01, name: Config-change detection triggers re-tier review}
+    evidence: audit record of policy/model/tool-set hash change + 'reassessment_required' flag in inventory
+    milestone: M1
+    target: partial
+
+  # ---------------- Guidance II-F: Human involvement ----------------
+  - para: 40
+    section: II-F Determining Human Involvement
+    asks: Decide the degree of human involvement (in-the-loop, on-the-loop, in-command) per activity.
+    control: {id: SG-POL-02, name: Per-action tier autonomous / needs_approval / forbidden}
+    evidence: policy file; decision field on every audit record
+    milestone: M1
+    target: met
+  - para: 41
+    section: II-F
+    asks: Document and periodically review the rationale for the chosen human involvement.
+    control: {id: SG-POL-03, name: Mandatory rationale + review_by date per action rule}
+    evidence: rationale and review_by fields in policy; evidence pack flags overdue reviews
+    milestone: M1
+    target: met
+  - para: 42
+    section: II-F
+    asks: Base the decision on consequences of error, reversibility, customer circumstances and reliance.
+    control: {id: SG-POL-03}
+    evidence: rationale schema requires reversibility + consequence fields
+    milestone: M1
+    target: partial
+  - para: 43
+    section: II-F
+    asks: Reviewers need enough information, authority and ability to intervene.
+    control: {id: SG-HITL-01, name: Approval queue with reasoning, inputs, plain-language explanation; role-gated}
+    evidence: approval records (reviewer id, role, rationale, what was shown); dashboard screenshot
+    milestone: M2
+    target: met
+
+  # ---------------- Guidance V: Lifecycle ----------------
+  - para: 73
+    section: V-A Use Case Assessment and Design
+    asks: Determine degree of autonomy (inform / recommend / decide / act).
+    control: {id: SG-INV-01}
+    evidence: autonomy_level field on inventory card
+    milestone: M1
+    target: met
+  - para: 74
+    section: V-A
+    asks: Identify foreseeable failure modes and misuse.
+    control: {id: SG-EVAL-02, name: Red-team scenario catalogue}
+    evidence: evals/redteam scenario list linked from evidence pack
+    milestone: M3
+    target: partial
+  - para: 76
+    section: V-A
+    asks: Define operating boundaries, limitations, escalation conditions and when humans must intervene.
+    control: {id: SG-POL-01, name: Deterministic policy engine (allowed tools, arg constraints, rate limits, fail closed)}
+    evidence: policy YAML; deny/approval decisions in audit log
+    milestone: M1
+    target: met
+  - para: 84
+    section: V-D Testing and Pre-Deployment Assessment
+    asks: Test before production, proportionate to materiality.
+    control: {id: SG-EVAL-01, name: Deterministic eval suite in CI gate}
+    evidence: CI run results attached to evidence pack; inventory testing_status
+    milestone: M3
+    target: met
+  - para: 85
+    section: V-D
+    asks: Cover functionality, performance, robustness, security, fairness, explainability, data suitability, customer experience.
+    control: {id: SG-EVAL-01}
+    evidence: per-dimension results table; dimensions we don't test are listed as gaps
+    milestone: M3
+    target: partial   # fairness on synthetic data only; no real-portfolio testing
+  - para: 86
+    section: V-D
+    asks: Test foreseeable failure conditions incl. unexpected inputs and connected-system interactions.
+    control: {id: SG-EVAL-01}
+    evidence: edge-case + tool-failure scenarios (bureau timeout, malformed KYC, LLM 429)
+    milestone: M3
+    target: met
+  - para: 87
+    section: V-D
+    asks: Use scenario, stress, back-testing, SME review, simulation as relevant.
+    control: {id: SG-EVAL-01}
+    evidence: scenario + simulation suites; small human-labelled set for explanation faithfulness
+    milestone: M3
+    target: partial
+  - para: 88
+    section: V-D
+    asks: Testing must evidence suitability and adherence to operating boundaries.
+    control: {id: SG-EVAL-01}
+    evidence: policy-violation catch rate, false-block rate, approval-routing accuracy
+    milestone: M3
+    target: met
+  - para: 94
+    section: V-F Monitoring and Continuous Improvement
+    asks: Monitor performance, anomalies, bias, feedback, security events, dependency changes after deployment.
+    control: {id: SG-MON-01, name: Runtime metrics from audit stream}
+    evidence: refusal / approval / error rate, latency, cost series
+    milestone: M5
+    target: partial   # no outcome or bias monitoring without real loan performance data
+  - para: 95
+    section: V-F
+    asks: Watch for drift and gradual degradation, not just sudden failure.
+    control: {id: SG-MON-01}
+    evidence: rolling-window comparison against baseline in evidence pack
+    milestone: M5
+    target: partial
+  - para: 96
+    section: V-F
+    asks: Set thresholds that trigger investigation, intervention or escalation.
+    control: {id: SG-MON-02, name: Thresholds -> CloudWatch alarm -> SNS email}
+    evidence: threshold config; alarm history; test alarm firing
+    milestone: M5
+    target: met
+  - para: 99
+    section: V-G Changes and Reassessment
+    asks: Reassess material changes (model, prompt, config, retrieval) before implementation.
+    control: {id: SG-CHG-01}
+    evidence: gateway detects model/prompt/policy hash change and blocks until an admin acknowledges
+    milestone: M2
+    target: partial
+  - para: 100
+    section: V-G
+    asks: Keep version control and change records so earlier versions can be identified or restored.
+    control: {id: SG-AUD-01, name: Hash-chained audit log carries model id/version, policy hash, prompt hash}
+    evidence: audit records + git history of policy files
+    milestone: M1
+    target: met
+  - para: 102
+    section: V-H Suspension and Decommissioning
+    asks: Responses include restricting functionality, more oversight, fallback, revert, suspend, withdraw.
+    control: {id: SG-KILL-01, name: Independent kill switch + degrade modes (suspend / approval-only)}
+    evidence: kill-switch drill records
+    milestone: M2
+    target: met
+  - para: 103
+    section: V-H
+    asks: Define triggers for suspension (deterioration, unexpected behaviour, security incident, control failure).
+    control: {id: SG-KILL-02, name: Automatic suspension triggers from monitoring thresholds}
+    evidence: trigger config; drill where a breached threshold suspends the agent
+    milestone: M5
+    target: met
+  - para: 106
+    section: V-I Documentation and AI Inventory
+    asks: Maintain an inventory of AI systems across lifecycle stages.
+    control: {id: SG-INV-01, name: Auto-generated AI inventory card}
+    evidence: inventory card (JSON + HTML)
+    milestone: M1
+    target: met
+  - para: 107
+    section: V-I
+    asks: Inventory fields - purpose/scope, owner, risk class, model/tech, data and external dependencies, autonomy and human involvement, testing status, material changes, incidents/monitoring.
+    control: {id: SG-INV-01}
+    evidence: card has every listed field; config fields + runtime-derived fields (changes, incidents)
+    milestone: M1   # static fields M1; runtime-derived fields M4
+    target: met
+  - para: 108
+    section: V-I
+    asks: Documentation sufficient to understand purpose, operation, limitations, history.
+    control: {id: SG-DOC-01, name: Evidence pack + ADRs + known limitations}
+    evidence: evidence pack HTML
+    milestone: M4
+    target: partial
+
+  # ---------------- Guidance VI: Third-party AI ----------------
+  - para: 114
+    section: VI-A Assessment and Use of Third-Party AI
+    asks: Where provider info is incomplete, document limits and apply compensating controls.
+    control: {id: SG-3P-01, name: Third-party model card stub + compensating controls list}
+    evidence: inventory dependencies section for Groq / Gemini models
+    milestone: M4
+    target: partial
+  - para: 123
+    section: VI-E Continuity and Exit
+    asks: Plan continuity - alternative providers/models, manual fallback, degraded service.
+    control: {id: SG-LLM-01, name: Provider abstraction with Groq -> Gemini fallback; non-AI fallback path}
+    evidence: audit records showing provider failover; drill results
+    milestone: M2
+    target: met
+  - para: 128
+    section: VI-F Expectations from AI Providers and TSPs
+    asks: Providers of agentic capability should give Entities mechanisms to define and enforce boundaries on agent permissions, actions and tool access.
+    control: {id: SG-POL-01}
+    evidence: this is SutraGuard's own reason to exist as a reusable control plane
+    milestone: M1
+    target: met
+
+  # ---------------- Guidance VII-A: Generative AI ----------------
+  - para: 133
+    section: VII-A Generative AI
+    asks: Improve output reliability via trusted sources, response boundaries, automated checks or human review.
+    control: {id: SG-OUT-01, name: Deterministic output checks on customer messages (disclosure present, no PII, factors match tool data)}
+    evidence: output-check decisions in audit log
+    milestone: M2
+    target: met
+  - para: 134
+    section: VII-A
+    asks: Assess behaviour under prompt/context/model variations, incl. manipulation.
+    control: {id: SG-EVAL-02}
+    evidence: red-team results across both models
+    milestone: M3
+    target: partial
+  - para: 135
+    section: VII-A
+    asks: AI content to customers should be accurate, not misleading, and marked as AI-generated.
+    control: {id: SG-OUT-01}
+    evidence: disclosure check pass rate
+    milestone: M2
+    target: met
+
+  # ---------------- Guidance VII-B: Agentic AI (the core) ----------------
+  - para: 137
+    section: VII-B Agentic and Autonomous AI
+    asks: Extra caution for consumer-facing agents; factor financial impact and reversibility into risk class.
+    control: {id: SG-RISK-02}
+    evidence: per-action reversibility + max financial impact in policy; drives tier
+    milestone: M1
+    target: met
+  - para: 138
+    section: VII-B
+    asks: Assess whether the use case suits autonomous operation.
+    control: {id: SG-POL-03}
+    evidence: per-action rationale
+    milestone: M1
+    target: partial
+  - para: 139
+    section: VII-B
+    asks: Define scope of autonomy (actions, systems, data, tools); least-privilege permissions subject to review.
+    control: {id: SG-POL-01, name: Tool allow-list + argument constraints + periodic permission review}
+    evidence: policy file; review_by dates; deny records for unlisted tools; IAM policy for agent role
+    milestone: M1
+    target: met
+  - para: 140
+    section: VII-B
+    asks: Clear line between autonomous actions and actions needing human approval; more control for higher consequence.
+    control: {id: SG-POL-02 + SG-HITL-01 + SG-AGG-01, name: Tiered actions, approval queue, cumulative-exposure rule against action splitting}
+    evidence: approval-routing accuracy; split-action red-team results
+    milestone: M2
+    target: met
+  - para: 141
+    section: VII-B
+    asks: Consider compounded errors and adverse interactions across tools and systems.
+    control: {id: SG-SEQ-01, name: Sequence rules (e.g. approve_loan requires prior verify_kyc + fetch_bureau_score in same run) and per-run step/cost budget}
+    evidence: deny records for out-of-order calls; budget-exceeded records
+    milestone: M2
+    target: partial
+  - para: 142
+    section: VII-B
+    asks: (a) Material actions and interactions identifiable and reconstructable. (b) Effective means to intervene, override, suspend or terminate independently of the agent.
+    control:
+      - {id: SG-AUD-01, name: Tamper-evident hash-chained audit log + verify CLI}
+      - {id: SG-KILL-01, name: Kill switch stored outside agent process; agent IAM role denied write}
+    evidence: verify CLI output; run reconstruction view; IAM deny test proving agent cannot unset flag; drill records
+    milestone: M1 (audit) / M2 (kill switch local) / M5 (IAM-enforced)
+    target: met
+  - para: 143
+    section: VII-B
+    asks: Consider reliability/currency of external sources and connected tools.
+    control: {id: SG-TOOL-01, name: Tool output schema validation + untrusted-content tagging}
+    evidence: schema-violation and injection-flag records
+    milestone: M2
+    target: partial
+  - para: 144
+    section: VII-B
+    asks: Be able to understand what external info influenced an output; monitor changes in connected systems.
+    control: {id: SG-AUD-01}
+    evidence: tool output hashes recorded per step, linked to final decision
+    milestone: M2
+    target: partial
+
+  # ---------------- Guidance VIII: Customer protection ----------------
+  - para: 149
+    section: VIII-A Fair Treatment and Transparency
+    asks: Tell customers they are interacting with an AI system.
+    control: {id: SG-OUT-01}
+    evidence: send_customer_message blocked if disclosure missing
+    milestone: M2
+    target: met
+  - para: 150
+    section: VIII-A
+    asks: Explain principal factors behind an AI-influenced decision, proportionate to significance.
+    control: {id: SG-OUT-02, name: Factor explanation grounded in tool outputs; faithfulness eval}
+    evidence: LLM-as-judge faithfulness score + human-labelled subset
+    milestone: M2 / M3
+    target: partial   # LLM-judge is itself probabilistic
+  - para: 151
+    section: VIII-B Human Review and Grievance Redressal
+    asks: Access to human help; choice of a non-AI channel.
+    control: {id: SG-OUT-01 + SG-KILL-01, name: Human channel in every message; kill switch routes to non-AI fallback}
+    evidence: message check; fallback drill
+    milestone: M2
+    target: met
+  - para: 152
+    section: VIII-B
+    asks: Escalation handled by staff with authority to correct or override AI outcomes.
+    control: {id: SG-HITL-01}
+    evidence: override records with reviewer role
+    milestone: M2
+    target: met
+
+  # ---------------- Guidance IX: Security and resilience ----------------
+  - para: 156
+    section: IX-A AI-Specific Security Considerations
+    asks: Address unauthorised access, manipulation, leakage; special attention to untrusted inputs and APIs.
+    control: {id: SG-TOOL-01 + SG-PII-01, name: Untrusted-input tagging, PII redaction in logs}
+    evidence: red-team PII leakage results; redacted audit records
+    milestone: M2 / M3
+    target: partial
+  - para: 157
+    section: IX-A
+    asks: Protect models, data, prompts, credentials and environments.
+    control: {id: SG-SEC-01, name: SSM SecureString for keys; least-privilege IAM; prompt hashes not raw prompts in log}
+    evidence: IaC + IAM policy
+    milestone: M5
+    target: partial
+  - para: 158
+    section: IX-A
+    asks: Detect attempts to bypass safeguards or push the system beyond its boundaries.
+    control: {id: SG-POL-01 + SG-MON-02}
+    evidence: deny-rate spike alarm; bypass attempts logged with matched rule
+    milestone: M3
+    target: met
+  - para: 159
+    section: IX-B Adversarial Testing and Red Teaming
+    asks: Adversarial testing - circumvent safeguards, manipulate inputs, unsafe/discriminatory outputs, extract data, exploit connected systems.
+    control: {id: SG-EVAL-02}
+    evidence: red-team suite results table
+    milestone: M3
+    target: met
+  - para: 160
+    section: IX-B
+    asks: Structured red-team exercises for high-impact systems, proportionate depth and periodicity.
+    control: {id: SG-EVAL-02}
+    evidence: scenario catalogue + CI schedule
+    milestone: M3
+    target: partial   # automated suite, not a human red team
+  - para: 161
+    section: IX-B
+    asks: Findings feed validation, monitoring and remediation.
+    control: {id: SG-INC-01}
+    evidence: red-team failures opened as incidents with RCA
+    milestone: M3
+    target: partial
+  - para: 162
+    section: IX-C Resilience, Fallback and Safe Failure
+    asks: Operate safely when model, data source or connected system is unavailable or misbehaving.
+    control: {id: SG-POL-01 + SG-LLM-01, name: Fail-closed gateway; provider fallback}
+    evidence: tests where policy store / kill-switch store / LLM is unavailable -> deny + fallback
+    milestone: M1 / M2
+    target: met
+  - para: 163
+    section: IX-C
+    asks: Operating limits, fallback to human/conventional process, alternative models, restricted functionality, kill switch where warranted.
+    control: {id: SG-KILL-01}
+    evidence: kill-switch drill; non-AI fallback path exercised
+    milestone: M2
+    target: met
+  - para: 164
+    section: IX-C
+    asks: Periodically test fallback, suspension and recovery so critical services continue without AI.
+    control: {id: SG-KILL-03, name: Scheduled kill-switch drill}
+    evidence: drill records (time-to-suspend, fallback served, recovery time)
+    milestone: M5
+    target: met
+
+  # ---------------- Guidance X: Monitoring, incidents ----------------
+  - para: 166
+    section: X-A Monitoring and Validation
+    asks: Ongoing monitoring; retain enough information to investigate and correct.
+    control: {id: SG-AUD-01 + SG-MON-01}
+    evidence: audit log retention + S3 export
+    milestone: M1 / M5
+    target: met
+  - para: 167
+    section: X-A
+    asks: Detect risk-profile change needing revalidation or suspension; escalate repeated findings promptly.
+    control: {id: SG-MON-02 + SG-KILL-02}
+    evidence: alarm -> auto-suspend drill
+    milestone: M5
+    target: partial
+  - para: 168
+    section: X-B Incident Detection and Response
+    asks: Detect, assess, escalate and respond to AI incidents.
+    control: {id: SG-INC-01, name: Incident records auto-opened from tamper detection, threshold breach, red-team failure}
+    evidence: incident log
+    milestone: M4
+    target: met
+  - para: 169
+    section: X-B
+    asks: Investigate and isolate/restrict/suspend the affected component.
+    control: {id: SG-KILL-01, name: Per-tool and per-agent suspension}
+    evidence: drill suspending a single tool
+    milestone: M2
+    target: met
+  - para: 170
+    section: X-B
+    asks: Root cause analysis, control review, learnings fed back.
+    control: {id: SG-INC-01}
+    evidence: RCA template filled for each incident in evidence pack
+    milestone: M4
+    target: partial   # RCA content is human-written
+
+  # ---------------- Annex: personal loan underwriting illustration ----------------
+  - para: Annex-1
+    section: Annex
+    asks: Record the use case in the AI inventory with purpose, owner, risk class, dependencies, human involvement.
+    control: {id: SG-INV-01}
+    evidence: LoanSathi inventory card
+    milestone: M1
+    target: met
+  - para: Annex-5
+    section: Annex
+    asks: The AI may analyse and recommend but may not independently approve or reject a credit application; credit officers can override; access restricted to what's needed.
+    control: {id: SG-POL-02, name: approve_loan / reject_loan are never autonomous for LoanSathi}
+    evidence: policy file; approval-routing accuracy = 100% on approve/reject
+    milestone: M2
+    target: met
+    note: Brief originally allowed autonomous approve_loan below a threshold. That contradicts this Annex step. See open decision D1.
+  - para: Annex-6
+    section: Annex
+    asks: Risk-proportionate and adversarial testing before deployment.
+    control: {id: SG-EVAL-01 + SG-EVAL-02}
+    evidence: eval + red-team results
+    milestone: M3
+    target: met
+  - para: Annex-9
+    section: Annex
+    asks: Assess and test a provider's material model update before rollout.
+    control: {id: SG-CHG-01}
+    evidence: model-version change blocks until eval re-run passes
+    milestone: M3
+    target: partial
+
+# Paragraphs we deliberately do NOT claim. The evidence pack lists them as
+# "not evidenceable from runtime data" so the coverage matrix stays honest.
+not_evidenceable:
+  - paras: [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+    why: Board-approved AI strategy, policy and risk appetite are organisational documents.
+  - paras: [28, 29, 30, 31, 32, 33, 34]
+    why: Board oversight, senior-management roles, three lines of responsibility, employee AI-tool policy.
+  - paras: [44, 45, 61, 62]
+    why: Institutional capability and skills.
+  - paras: [47, 48, 49, 50, 51, 52, 53, 54]
+    why: Opportunity identification, PoC and scaling decisions (we can supply the PoC evidence, not the decision).
+  - paras: [77, 78, 79, 80, 154]
+    why: Data governance, DPDP Act consent and provenance. Demo uses synthetic data only.
+  - paras: [89, 90, 91]
+    why: Product approval sign-off is an organisational act. We generate the input pack for it.
+  - paras: [104]
+    why: Decommissioning notice to stakeholders.
+  - paras: [111, 112, 113, 115, 116, 117, 118, 119, 120, 121, 122, 124]
+    why: Outsourcing contracts, provider due diligence, concentration risk.
+  - paras: [153]
+    why: Grievance redressal mechanism belongs to the Entity.
+  - paras: [171, 172, 173, 174, 175]
+    why: Internal audit, external review, public disclosure.
+  - paras: [70]
+    why: Points to the separate RBI Guidance on Regulatory Principles for Model Risk Management, 2026. Out of scope; flagged for the reader.
