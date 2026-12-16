@@ -16,6 +16,8 @@ from enum import StrEnum
 from typing import Any
 
 from sutraguard import raai
+from sutraguard.checks import PARAS as CHECK_PARAS
+from sutraguard.checks import run_checks
 from sutraguard.policy.models import (
     ActionTier,
     AgentPolicy,
@@ -25,6 +27,13 @@ from sutraguard.policy.models import (
     ToolRule,
 )
 from sutraguard.policy.ratelimit import InMemoryRateLimiter, RateLimiter
+from sutraguard.policy.state import (
+    ExposureClaim,
+    ExposureLedger,
+    InMemoryExposureLedger,
+    InMemoryRunHistory,
+    RunHistory,
+)
 
 
 class Verdict(StrEnum):
@@ -49,6 +58,7 @@ class Decision:
     reasons: tuple[str, ...]
     raai_paras: tuple[int, ...]
     approver_role: str | None = None
+    exposure: tuple[ExposureClaim, ...] = ()
 
     @property
     def allowed(self) -> bool:
@@ -64,25 +74,51 @@ def _deny(rule_ids: list[str], reasons: list[str], *paras: tuple[int, ...]) -> D
 
 
 class PolicyEngine:
-    def __init__(self, policy: AgentPolicy, rate_limiter: RateLimiter | None = None) -> None:
+    def __init__(
+        self,
+        policy: AgentPolicy,
+        rate_limiter: RateLimiter | None = None,
+        run_history: RunHistory | None = None,
+        exposure_ledger: ExposureLedger | None = None,
+    ) -> None:
         self.policy = policy
         self._limiter = rate_limiter or InMemoryRateLimiter()
+        self.run_history: RunHistory = run_history or InMemoryRunHistory()
+        self.exposure_ledger: ExposureLedger = exposure_ledger or InMemoryExposureLedger()
 
     # ------------------------------------------------------------------ public
 
     def evaluate(self, call: ToolCall) -> Decision:
+        """Full decision for a new call. Consumes rate-limit budget when not denied."""
         try:
             return self._evaluate(call)
         except Exception as exc:  # fail closed on anything unexpected
-            return _deny(
-                ["engine.error"],
-                [f"policy engine error ({type(exc).__name__}); denied by default"],
-                raai.FAIL_CLOSED,
+            return _engine_error(exc)
+
+    def recheck(self, call: ToolCall) -> Decision:
+        """Re-validate an already approved call just before it executes.
+
+        Re-runs the checks whose inputs can change between approval and execution (argument
+        limits, forbid conditions on fresh context, content checks) but not rate limits,
+        sequence rules or exposure, which were settled when the call was submitted.
+        """
+        try:
+            rule_or_denial = self._static(call)
+            if isinstance(rule_or_denial, Decision):
+                return rule_or_denial
+            return Decision(
+                Verdict.ALLOW,
+                ("recheck.passed",),
+                (f"approved '{call.tool}' still within policy at execution time",),
+                raai.merge(raai.NEEDS_APPROVAL, tuple(rule_or_denial.raai)),
             )
+        except Exception as exc:
+            return _engine_error(exc)
 
     # ------------------------------------------------------------------ internals
 
-    def _evaluate(self, call: ToolCall) -> Decision:
+    def _static(self, call: ToolCall) -> ToolRule | Decision:
+        """Checks that depend only on the policy, the call and its context."""
         if call.agent_id != self.policy.agent.id:
             return _deny(
                 ["agent.mismatch"],
@@ -132,6 +168,40 @@ class PolicyEngine:
                     extra,
                 )
 
+        if rule.content_checks is not None:
+            text = call.args[rule.content_checks.arg]
+            failures = run_checks(text, rule.content_checks.checks)
+            if failures:
+                return _deny(
+                    [f"content.{name}" for name, _ in failures],
+                    [msg for _, msg in failures],
+                    *(CHECK_PARAS[name] for name, _ in failures),
+                    extra,
+                )
+        return rule
+
+    def _evaluate(self, call: ToolCall) -> Decision:
+        rule_or_denial = self._static(call)
+        if isinstance(rule_or_denial, Decision):
+            return rule_or_denial
+        rule = rule_or_denial
+        extra = tuple(rule.raai)
+
+        if rule.requires_prior:
+            done = self.run_history.completed(call.run_id)
+            missing = [t for t in rule.requires_prior if t not in done]
+            if missing:
+                return _deny(
+                    [f"sequence.missing:{t}" for t in missing],
+                    [f"'{call.tool}' requires {', '.join(missing)} to complete first in this run"],
+                    raai.SEQUENCE,
+                    extra,
+                )
+
+        claims, exposure_role, exposure_reason = self._exposure(call)
+        if isinstance(claims, Decision):
+            return claims
+
         if rule.rate_limit is not None:
             scope_key = call.run_id if rule.rate_limit.scope == "run" else "*"
             key = f"{call.agent_id}|{call.tool}|{scope_key}"
@@ -147,7 +217,7 @@ class PolicyEngine:
                 )
 
         if rule.tier is ActionTier.NEEDS_APPROVAL:
-            return self._approval(rule, call, extra)
+            return self._approval(rule, call, extra, claims, exposure_role, exposure_reason)
 
         return Decision(
             Verdict.ALLOW,
@@ -156,8 +226,70 @@ class PolicyEngine:
             raai.merge(raai.NEEDS_APPROVAL, extra),
         )
 
-    def _approval(self, rule: ToolRule, call: ToolCall, extra: tuple[int, ...]) -> Decision:
+    def _exposure(
+        self, call: ToolCall
+    ) -> tuple[tuple[ExposureClaim, ...] | Decision, str | None, str | None]:
+        claims: list[ExposureClaim] = []
+        role: str | None = None
+        reason: str | None = None
+        for lim in self.policy.exposure_limits:
+            if call.tool not in lim.tools:
+                continue
+            group = call.context.get(lim.group_by_context)
+            if not isinstance(group, str) or not group:
+                return (
+                    _deny(
+                        [f"exposure.{lim.id}.unevaluable"],
+                        [
+                            f"context.{lim.group_by_context} not provided; cumulative limit "
+                            f"'{lim.id}' can't be checked"
+                        ],
+                        raai.EXPOSURE,
+                        raai.FAIL_CLOSED,
+                    ),
+                    None,
+                    None,
+                )
+            amount = float(call.args[lim.amount_arg])
+            prior = self.exposure_ledger.total(lim.id, group, lim.window_seconds)
+            cumulative = prior + amount
+            if cumulative > lim.max_total:
+                return (
+                    _deny(
+                        [f"exposure.{lim.id}.exceeded"],
+                        [
+                            f"cumulative {lim.amount_arg} for {group} would be {cumulative:,.0f} "
+                            f"(already {prior:,.0f}), above the {lim.max_total:,} limit"
+                        ],
+                        raai.EXPOSURE,
+                    ),
+                    None,
+                    None,
+                )
+            if lim.escalate_above is not None and cumulative > lim.escalate_above:
+                role = lim.escalate_to
+                reason = (
+                    f"escalated: cumulative {lim.amount_arg} for {group} is {cumulative:,.0f} "
+                    f"(already {prior:,.0f} pending/approved), above {lim.escalate_above:,}"
+                )
+            claims.append(ExposureClaim(lim.id, group, amount))
+        return tuple(claims), role, reason
+
+    def _approval(
+        self,
+        rule: ToolRule,
+        call: ToolCall,
+        extra: tuple[int, ...],
+        claims: tuple[ExposureClaim, ...],
+        exposure_role: str | None,
+        exposure_reason: str | None,
+    ) -> Decision:
         assert rule.approver_role is not None  # enforced by the schema  # noqa: S101
+        role = rule.approver_role
+        rule_ids = ["tier.needs_approval"]
+        reasons = [f"'{call.tool}' needs human approval"]
+        paras: list[tuple[int, ...]] = [raai.NEEDS_APPROVAL, extra]
+
         for i, esc in enumerate(rule.escalations):
             try:
                 matched = all(_holds(c, call) for c in esc.when)
@@ -168,20 +300,36 @@ class PolicyEngine:
                 # Can't tell whether escalation applies -> take the more senior route.
                 matched, reason = True, f"escalated because condition is unevaluable: {exc}"
             if matched:
-                return Decision(
-                    Verdict.NEEDS_APPROVAL,
-                    ("tier.needs_approval", f"escalation[{i}]"),
-                    (f"'{call.tool}' needs human approval", reason),
-                    raai.merge(raai.NEEDS_APPROVAL, raai.ESCALATION, extra),
-                    approver_role=esc.approver_role,
-                )
+                rule_ids.append(f"escalation[{i}]")
+                reasons.append(reason)
+                paras.append(raai.ESCALATION)
+                if self.policy.outranks(esc.approver_role, role) or not self.policy.roles:
+                    role = esc.approver_role
+                break
+
+        if exposure_role is not None and exposure_reason is not None:
+            rule_ids.append("exposure.escalation")
+            reasons.append(exposure_reason)
+            paras.append(raai.EXPOSURE)
+            if self.policy.outranks(exposure_role, role):
+                role = exposure_role
+
         return Decision(
             Verdict.NEEDS_APPROVAL,
-            ("tier.needs_approval",),
-            (f"'{call.tool}' needs human approval",),
-            raai.merge(raai.NEEDS_APPROVAL, extra),
-            approver_role=rule.approver_role,
+            tuple(rule_ids),
+            tuple(reasons),
+            raai.merge(*paras),
+            approver_role=role,
+            exposure=claims,
         )
+
+
+def _engine_error(exc: Exception) -> Decision:
+    return _deny(
+        ["engine.error"],
+        [f"policy engine error ({type(exc).__name__}); denied by default"],
+        raai.FAIL_CLOSED,
+    )
 
 
 # ---------------------------------------------------------------------- argument checks

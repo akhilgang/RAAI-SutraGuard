@@ -22,10 +22,17 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sutraguard.approvals import ApprovalStatus, SQLiteApprovalStore
 from sutraguard.audit.chain import Anchor, AuditLog, verify
+from sutraguard.audit.record import AuditEvent, EventType
 from sutraguard.audit.store import SQLiteAuditStore
 from sutraguard.guard import Guard
 from sutraguard.inventory import build_card, render_markdown
+from sutraguard.killswitch import (
+    KillSwitchNotProvisioned,
+    SQLiteKillSwitch,
+    SQLiteKillSwitchAdmin,
+)
 from sutraguard.policy.engine import PolicyEngine, ToolCall
 from sutraguard.policy.loader import PolicyError, lint_policy, load_policy, policy_hash
 
@@ -110,6 +117,8 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         context=_json_arg(args.context, "context"),
     )
     engine = PolicyEngine(policy)
+    for tool in filter(None, (t.strip() for t in args.completed.split(","))):
+        engine.run_history.mark_completed(call.run_id, tool)
     if args.db:
         key = os.environ.get(PII_KEY_ENV)
         guard = Guard(
@@ -189,6 +198,53 @@ def cmd_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_killswitch(args: argparse.Namespace) -> int:
+    if args.action == "status":
+        try:
+            state = SQLiteKillSwitch(args.control_db).state(args.agent)
+        except KillSwitchNotProvisioned as exc:
+            _out(f"{args.agent}: SUSPENDED (not provisioned: {exc})")
+            return 0
+        label = "SUSPENDED" if state.suspended else "active"
+        _out(f"{args.agent}: {label} (set by {state.set_by or '-'}: {state.reason or '-'})")
+        return 0
+    if not args.by:
+        _err("--by is required to change the kill switch")
+        return 1
+    suspended = args.action == "suspend"
+    reason = args.reason or ("suspended" if suspended else "resumed")
+    SQLiteKillSwitchAdmin(args.control_db).set(
+        args.agent, suspended=suspended, reason=reason, set_by=args.by
+    )
+    if args.db:
+        AuditLog(SQLiteAuditStore(args.db)).append(
+            AuditEvent(
+                event_type=EventType.KILL_SWITCH,
+                agent_id=args.agent,
+                agent_version="n/a",
+                run_id="admin",
+                actor=f"user:{args.by}",
+                decision="suspended" if suspended else "active",
+                reasons=[reason],
+                raai_paras=[100, 142, 163, 166, 169],
+                data={"suspended": suspended},
+            )
+        )
+    _out(f"{args.agent}: {'SUSPENDED' if suspended else 'active'} (set by {args.by})")
+    return 0
+
+
+def cmd_approvals(args: argparse.Namespace) -> int:
+    store = SQLiteApprovalStore(args.state_db)
+    status = None if args.status == "all" else ApprovalStatus(args.status)
+    for r in store.list(status):
+        _out(
+            f"{r.id}  {r.status.value:<9} {r.tool:<22} needs {r.approver_role:<24} "
+            f"run {r.run_id}  created {r.created_at[:19]}"
+        )
+    return 0
+
+
 # --------------------------------------------------------------------------- parser
 
 
@@ -216,6 +272,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--run-id")
     ev.add_argument("--agent", help="override agent id (to test mismatch handling)")
     ev.add_argument("--db", help="SQLite audit database to append the decision to")
+    ev.add_argument(
+        "--completed",
+        default="",
+        help="comma-separated tools to treat as already completed in this run",
+    )
     ev.set_defaults(func=cmd_evaluate)
 
     ver = sub.add_parser("verify", help="verify the audit hash chain")
@@ -228,6 +289,22 @@ def build_parser() -> argparse.ArgumentParser:
     anc.add_argument("--db", required=True)
     anc.add_argument("--out", required=True)
     anc.set_defaults(func=cmd_anchor)
+
+    ks = sub.add_parser("killswitch", help="read or set the kill switch (local SQLite store)")
+    ks.add_argument("action", choices=["status", "suspend", "resume"])
+    ks.add_argument("--agent", required=True)
+    ks.add_argument("--control-db", required=True)
+    ks.add_argument("--by", help="who is making the change (required to change it)")
+    ks.add_argument("--reason")
+    ks.add_argument("--db", help="audit database to record the change in")
+    ks.set_defaults(func=cmd_killswitch)
+
+    ap = sub.add_parser("approvals", help="list approval requests")
+    ap.add_argument("--state-db", required=True)
+    ap.add_argument(
+        "--status", default="pending", choices=["all", *[s.value for s in ApprovalStatus]]
+    )
+    ap.set_defaults(func=cmd_approvals)
 
     lg = sub.add_parser("log", help="print audit records")
     lg.add_argument("--db", required=True)

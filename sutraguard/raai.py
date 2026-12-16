@@ -20,6 +20,10 @@ FORBIDDEN: Final = (140, 137)
 ESCALATION: Final = (140, 43)
 # Compounded errors across tools / attempts to push beyond boundaries.
 RATE_LIMIT: Final = (141, 158)
+# Sequence rules: compounded errors across tools.
+SEQUENCE: Final = (141,)
+# Cumulative exposure: more human control for higher consequence; bypass by splitting.
+EXPOSURE: Final = (140, 158)
 # Independent means to intervene, suspend or terminate; kill switch.
 KILL_SWITCH: Final = (142, 163)
 # Fail safely when a dependency (including the policy engine itself) misbehaves.
@@ -34,6 +38,9 @@ ALL_CITED: Final = frozenset(
     + FORBIDDEN
     + ESCALATION
     + RATE_LIMIT
+    + SEQUENCE
+    + EXPOSURE
+    + (135, 149, 150, 151, 156)  # content checks, see sutraguard.checks.PARAS
     + KILL_SWITCH
     + FAIL_CLOSED
     + TRACEABILITY

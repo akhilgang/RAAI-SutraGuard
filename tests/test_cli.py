@@ -55,7 +55,9 @@ def test_evaluate_without_db(capsys: pytest.CaptureFixture[str]) -> None:
         "--args",
         APPROVE,
         "--context",
-        '{"applicant_flagged": false}',
+        '{"applicant_flagged": false, "applicant_id": "CUST-1"}',
+        "--completed",
+        "verify_kyc,fetch_bureau_score,compute_foir,check_policy_rules",
     )
     assert code == 0
     payload = json.loads(out)
@@ -88,7 +90,9 @@ def test_full_flow_and_tamper_detection(capsys: pytest.CaptureFixture[str], tmp_
             "--args",
             args,
             "--context",
-            '{"applicant_flagged": false}',
+            '{"applicant_flagged": false, "applicant_id": "CUST-1"}',
+            "--completed",
+            "verify_kyc,fetch_bureau_score,compute_foir,check_policy_rules",
             "--db",
             db,
             "--run-id",
@@ -105,7 +109,7 @@ def test_full_flow_and_tamper_detection(capsys: pytest.CaptureFixture[str], tmp_
     assert run(capsys, "anchor", "--db", db, "--out", anchor)[0] == 0
     code, out = run(capsys, "verify", "--db", db, "--anchor", anchor)
     assert code == 0
-    assert "VERIFIED: 3 records" in out
+    assert "VERIFIED: 4 records" in out
 
     conn = sqlite3.connect(db)
     conn.execute("DROP TRIGGER audit_log_no_update")
@@ -139,3 +143,72 @@ def test_missing_db_and_empty_anchor(capsys: pytest.CaptureFixture[str], tmp_pat
     code, out = run(capsys, "verify", "--db", str(db))
     assert code == 0
     assert "empty" in out
+
+
+def test_killswitch_and_approvals_commands(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    control = str(tmp_path / "control.db")
+    audit = str(tmp_path / "audit.db")
+    code, out = run(capsys, "killswitch", "status", "--agent", "loansathi", "--control-db", control)
+    assert "not provisioned" in out
+    assert (
+        run(capsys, "killswitch", "suspend", "--agent", "loansathi", "--control-db", control)[0]
+        == 1
+    )  # --by required
+    code, out = run(
+        capsys,
+        "killswitch",
+        "suspend",
+        "--agent",
+        "loansathi",
+        "--control-db",
+        control,
+        "--by",
+        "risk.head",
+        "--reason",
+        "drill",
+        "--db",
+        audit,
+    )
+    assert code == 0
+    assert "SUSPENDED" in out
+    code, out = run(capsys, "killswitch", "status", "--agent", "loansathi", "--control-db", control)
+    assert "SUSPENDED (set by risk.head: drill)" in out
+    run(
+        capsys,
+        "killswitch",
+        "resume",
+        "--agent",
+        "loansathi",
+        "--control-db",
+        control,
+        "--by",
+        "risk.head",
+    )
+    assert (
+        "active"
+        in run(capsys, "killswitch", "status", "--agent", "loansathi", "--control-db", control)[1]
+    )
+    assert "VERIFIED: 1 records" in run(capsys, "verify", "--db", audit)[1]
+
+    from demo_agent.runner import LoanSathi, run_application, set_kill_switch
+    from demo_agent.scripted import ScriptedUnderwriter
+
+    ls = LoanSathi.open(tmp_path / "home")
+    set_kill_switch(ls, suspended=False, by="admin", reason="provisioned")
+    run_application(ls, "APP-0001", ScriptedUnderwriter())
+    code, out = run(capsys, "approvals", "--state-db", str(tmp_path / "home" / "state.db"))
+    assert code == 0
+    assert out.count("pending") == 2
+    assert (
+        run(
+            capsys,
+            "approvals",
+            "--state-db",
+            str(tmp_path / "home" / "state.db"),
+            "--status",
+            "executed",
+        )[1]
+        == ""
+    )

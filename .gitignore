@@ -10,3 +10,5 @@ __pycache__/
 *.db-shm
 anchor*.json
 dist/
+.env
+.sutraguard/

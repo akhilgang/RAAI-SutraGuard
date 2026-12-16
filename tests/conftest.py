@@ -49,9 +49,19 @@ def make_policy(policy_dict: dict[str, Any]):  # type: ignore[no-untyped-def]
     return _make
 
 
+PRIORS = ("verify_kyc", "fetch_bureau_score", "compute_foir", "check_policy_rules")
+CTX = {"applicant_flagged": False, "applicant_id": "CUST-0001"}
+
+
+def with_priors(engine: PolicyEngine, run_id: str = "run-1") -> PolicyEngine:
+    for t in PRIORS:
+        engine.run_history.mark_completed(run_id, t)
+    return engine
+
+
 @pytest.fixture
 def engine(policy: AgentPolicy) -> PolicyEngine:
-    return PolicyEngine(policy)
+    return with_priors(PolicyEngine(policy))
 
 
 def call(

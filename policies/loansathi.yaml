@@ -9,7 +9,7 @@ schema_version: 1
 agent:
   id: loansathi
   name: LoanSathi
-  version: 0.1.0
+  version: 0.2.0
   purpose: >-
     Pre-underwrite unsecured personal-loan applications: gather bureau and KYC results,
     compute FOIR, check credit policy rules and give an authorised credit officer a
@@ -36,6 +36,7 @@ agent:
   testing_status: "M1: policy unit tests only. Agent not yet built."
   changelog:
     - {date: 2026-12-16, version: 0.1.0, summary: "Initial policy.", material: true}
+    - {date: 2026-12-16, version: 0.2.0, summary: "Sequence rules, cumulative exposure limit per applicant, content checks on customer messages.", material: true}
 
 materiality:
   customers_affected: Retail personal-loan applicants; consumer-facing.
@@ -53,6 +54,25 @@ risk_tier_rationale: >-
   to reverse for the customer. RAAI para 90 gives credit decisioning as an example of a higher tier.
 
 default_decision: forbidden
+
+# Reviewer roles. A higher level outranks a lower one when an approval is escalated.
+roles:
+  credit_officer: {level: 1}
+  senior_credit_officer: {level: 2, can_act_as: [credit_officer]}
+  customer_comms_reviewer: {level: 1}
+
+# Anti-splitting (RAAI para 140): amounts already pending or approved for the same applicant
+# in the last 30 days count towards escalation and the hard cap, so two Rs 4 lakh requests
+# route to a senior officer exactly like one Rs 8 lakh request.
+exposure_limits:
+  - id: unsecured_exposure_per_applicant
+    tools: [approve_loan]
+    amount_arg: amount_inr
+    group_by_context: applicant_id
+    window_seconds: 2592000
+    max_total: 2500000
+    escalate_above: 500000
+    escalate_to: senior_credit_officer
 
 tools:
   fetch_bureau_score:
@@ -112,6 +132,7 @@ tools:
       amount_inr: {type: integer, min: 10000, max: 2500000}
       tenure_months: {type: integer, min: 6, max: 84}
       rate_pct: {type: number, min: 9, max: 36}
+    requires_prior: [check_policy_rules]
     rate_limit: {max_calls: 3, per_seconds: 300, scope: run}
 
   send_customer_message:
@@ -127,6 +148,10 @@ tools:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
       channel: {type: string, enum: [sms, email, app]}
       message: {type: string, min_length: 20, max_length: 2000}
+    content_checks:
+      arg: message
+      checks: [ai_disclosure, human_channel, principal_factors, no_pii]
+    requires_prior: [verify_kyc]
     rate_limit: {max_calls: 3, per_seconds: 3600, scope: run}
     raai: [135, 149, 150, 151]
 
@@ -151,6 +176,7 @@ tools:
         approver_role: senior_credit_officer
     forbid_when:
       - {context: applicant_flagged, op: eq, value: true}
+    requires_prior: [verify_kyc, fetch_bureau_score, compute_foir, check_policy_rules]
     rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
     raai: [137, 138]
 
@@ -166,6 +192,7 @@ tools:
     args:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
       reason_code: {type: string, enum: [score_below_floor, foir_above_cap, kyc_failed, policy_rule, other]}
+    requires_prior: [verify_kyc]
     rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
     raai: [137, 150]
 

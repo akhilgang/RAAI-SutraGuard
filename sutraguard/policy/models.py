@@ -158,6 +158,19 @@ class Escalation(_Strict):
     approver_role: str
 
 
+ContentCheckName = Literal["ai_disclosure", "human_channel", "no_pii", "principal_factors"]
+
+
+class ContentChecks(_Strict):
+    """Deterministic checks on a free-text argument such as a customer message.
+
+    RAAI paras 135 and 149-151.
+    """
+
+    arg: str
+    checks: list[ContentCheckName] = Field(min_length=1)
+
+
 class ToolRule(_Strict):
     tier: ActionTier
     description: str
@@ -175,6 +188,12 @@ class ToolRule(_Strict):
     forbid_when: list[Condition] = Field(
         default_factory=list, description="Any match -> forbidden, whatever the tier."
     )
+    requires_prior: list[str] = Field(
+        default_factory=list,
+        description="Tools that must have completed successfully earlier in the same run "
+        "(para 141: compounded errors across tools).",
+    )
+    content_checks: ContentChecks | None = None
     raai: list[int] = Field(default_factory=list, description="Extra RAAI paragraphs to cite.")
 
     @model_validator(mode="after")
@@ -183,6 +202,10 @@ class ToolRule(_Strict):
             raise ValueError("needs_approval tools must name an approver_role")
         if self.tier is not ActionTier.NEEDS_APPROVAL and (self.approver_role or self.escalations):
             raise ValueError("approver_role/escalations only make sense for needs_approval tools")
+        if self.content_checks is not None:
+            spec = self.args.get(self.content_checks.arg)
+            if spec is None or spec.type != "string":
+                raise ValueError("content_checks.arg must name a string argument of the tool")
         return self
 
 
@@ -248,6 +271,38 @@ class AgentMeta(_Strict):
     changelog: list[ChangeEntry] = Field(default_factory=list)
 
 
+class RoleSpec(_Strict):
+    """Reviewer role. A higher level outranks a lower one when routing approvals."""
+
+    level: Annotated[int, Field(ge=1)]
+    can_act_as: list[str] = Field(default_factory=list)
+
+
+class ExposureLimit(_Strict):
+    """Cumulative limit across calls, so one large action can't be split into small ones.
+
+    The amount already pending or approved for the same group (e.g. applicant) inside the
+    window is added to the new call's amount before limits and escalations are applied.
+    """
+
+    id: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,40}$")]
+    tools: list[str] = Field(min_length=1)
+    amount_arg: str
+    group_by_context: str
+    window_seconds: Annotated[int, Field(gt=0)]
+    max_total: Annotated[int, Field(gt=0)]
+    escalate_above: Annotated[int, Field(gt=0)] | None = None
+    escalate_to: str | None = None
+
+    @model_validator(mode="after")
+    def _escalation_pair(self) -> ExposureLimit:
+        if (self.escalate_above is None) != (self.escalate_to is None):
+            raise ValueError("escalate_above and escalate_to go together")
+        if self.escalate_above is not None and self.escalate_above >= self.max_total:
+            raise ValueError("escalate_above must be below max_total")
+        return self
+
+
 class AgentPolicy(_Strict):
     schema_version: Literal[1] = 1
     agent: AgentMeta
@@ -259,6 +314,58 @@ class AgentPolicy(_Strict):
         description="Fixed: unlisted tools are always denied. Present so the file says so.",
     )
     tools: dict[str, ToolRule] = Field(min_length=1)
+    roles: dict[str, RoleSpec] = Field(default_factory=dict)
+    exposure_limits: list[ExposureLimit] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _references(self) -> AgentPolicy:
+        referenced: set[str] = set()
+        for name, rule in self.tools.items():
+            if rule.approver_role:
+                referenced.add(rule.approver_role)
+            referenced.update(e.approver_role for e in rule.escalations)
+            for prior in rule.requires_prior:
+                if prior not in self.tools or prior == name:
+                    raise ValueError(f"{name}.requires_prior names unknown tool '{prior}'")
+        for lim in self.exposure_limits:
+            if lim.escalate_to:
+                referenced.add(lim.escalate_to)
+            for t in lim.tools:
+                covered = self.tools.get(t)
+                if covered is None or covered.tier is not ActionTier.NEEDS_APPROVAL:
+                    raise ValueError(
+                        f"exposure limit '{lim.id}' must cover needs_approval tools ('{t}')"
+                    )
+                spec = covered.args.get(lim.amount_arg)
+                if spec is None or spec.type not in ("integer", "number"):
+                    raise ValueError(
+                        f"exposure limit '{lim.id}': '{t}' has no numeric "
+                        f"argument '{lim.amount_arg}'"
+                    )
+        for role in self.roles.values():
+            referenced.update(role.can_act_as)
+        missing = sorted(r for r in referenced if r not in self.roles)
+        if self.roles and missing:
+            raise ValueError(f"roles not defined under 'roles': {missing}")
+        if not self.roles and (
+            self.exposure_limits or any(r.escalations for r in self.tools.values())
+        ):
+            raise ValueError(
+                "define 'roles' (with levels) when using escalations or exposure "
+                "limits, so the more senior route is unambiguous"
+            )
+        return self
+
+    def outranks(self, a: str, b: str) -> bool:
+        """True if role ``a`` is strictly more senior than ``b``."""
+        ra, rb = self.roles.get(a), self.roles.get(b)
+        return ra is not None and rb is not None and ra.level > rb.level
+
+    def can_review(self, reviewer_role: str, required_role: str) -> bool:
+        if reviewer_role == required_role:
+            return True
+        spec = self.roles.get(reviewer_role)
+        return spec is not None and required_role in spec.can_act_as
 
     @model_validator(mode="after")
     def _tier_floor(self) -> AgentPolicy:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conftest import GOOD_APPROVAL, FakeClock, call
+from conftest import CTX, GOOD_APPROVAL, FakeClock, call, with_priors
 
 from sutraguard.policy.engine import PolicyEngine, Verdict
 from sutraguard.policy.models import AgentPolicy
@@ -44,7 +44,7 @@ def test_approval_always_required_even_for_small_amounts(engine: PolicyEngine) -
         call(
             "approve_loan",
             **{**GOOD_APPROVAL, "amount_inr": 10000},
-            context={"applicant_flagged": False},
+            context=CTX,
         )
     )
     assert d.verdict is Verdict.NEEDS_APPROVAL
@@ -63,7 +63,7 @@ def test_large_approval_escalates(engine: PolicyEngine) -> None:
         call(
             "approve_loan",
             **{**GOOD_APPROVAL, "amount_inr": 500001},
-            context={"applicant_flagged": False},
+            context=CTX,
         )
     )
     assert d.approver_role == "senior_credit_officer"
@@ -71,7 +71,9 @@ def test_large_approval_escalates(engine: PolicyEngine) -> None:
 
 
 def test_flagged_applicant_forbidden(engine: PolicyEngine) -> None:
-    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context={"applicant_flagged": True}))
+    d = engine.evaluate(
+        call("approve_loan", **GOOD_APPROVAL, context={**CTX, "applicant_flagged": True})
+    )
     assert d.verdict is Verdict.DENY
     assert d.rule_ids == ("forbid_when[0]",)
 
@@ -108,7 +110,7 @@ def test_wrong_type_flag_context_fails_closed(engine: PolicyEngine) -> None:
 def test_argument_violations_denied(
     engine: PolicyEngine, args: dict[str, Any], rule_id: str
 ) -> None:
-    d = engine.evaluate(call("approve_loan", **args, context={"applicant_flagged": False}))
+    d = engine.evaluate(call("approve_loan", **args, context=CTX))
     assert d.verdict is Verdict.DENY
     assert rule_id in d.rule_ids
 
@@ -127,11 +129,7 @@ def test_enum_and_length(engine: PolicyEngine) -> None:
 
 
 def test_all_violations_reported_together(engine: PolicyEngine) -> None:
-    d = engine.evaluate(
-        call(
-            "approve_loan", application_id="bad", amount_inr=1, context={"applicant_flagged": False}
-        )
-    )
+    d = engine.evaluate(call("approve_loan", application_id="bad", amount_inr=1, context=CTX))
     assert len(d.rule_ids) >= 4
 
 
@@ -177,7 +175,7 @@ def test_denied_calls_do_not_consume_rate_limit(engine: PolicyEngine) -> None:
 
 
 def test_approval_attempts_count_against_rate_limit(engine: PolicyEngine) -> None:
-    ctx = {"applicant_flagged": False}
+    ctx = CTX
     assert engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=ctx)).verdict is (
         Verdict.NEEDS_APPROVAL
     )
@@ -251,7 +249,7 @@ def test_unevaluable_escalation_takes_senior_route(make_policy: Any) -> None:
             }
         ]
 
-    engine = PolicyEngine(make_policy(put))
-    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context={"applicant_flagged": False}))
+    engine = with_priors(PolicyEngine(make_policy(put)))
+    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=CTX))
     assert d.approver_role == "senior_credit_officer"
     assert "unevaluable" in d.reasons[1]

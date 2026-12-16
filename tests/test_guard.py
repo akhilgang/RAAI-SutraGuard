@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conftest import GOOD_APPROVAL, call
+from conftest import CTX, GOOD_APPROVAL, call, with_priors
 
 from sutraguard.audit.chain import AuditLog, verify
 from sutraguard.audit.record import ModelInfo
@@ -30,7 +30,7 @@ def ks() -> InMemoryKillSwitch:
 
 @pytest.fixture
 def guard(policy: AgentPolicy, store: InMemoryAuditStore, ks: InMemoryKillSwitch) -> Guard:
-    return Guard(PolicyEngine(policy), AuditLog(store), kill_switch=ks, pii_key=KEY)
+    return Guard(with_priors(PolicyEngine(policy)), AuditLog(store), kill_switch=ks, pii_key=KEY)
 
 
 def test_every_decision_is_recorded(
@@ -44,16 +44,19 @@ def test_every_decision_is_recorded(
         tokens_in=120,
         tokens_out=40,
     )
-    pending = guard.check(
-        call("approve_loan", **GOOD_APPROVAL, context={"applicant_flagged": False})
-    )
+    pending = guard.check(call("approve_loan", **GOOD_APPROVAL, context=CTX))
     denied = guard.check(call("disburse_funds", application_id="APP-0001", amount_inr=10000))
 
     assert allowed.allowed
     assert not pending.allowed
     assert pending.decision.verdict is Verdict.NEEDS_APPROVAL
     assert denied.decision.verdict is Verdict.DENY
-    assert len(store.rows) == 3
+    assert [r["event_type"] for r in store.rows] == [
+        "config_change",
+        "tool_decision",
+        "tool_decision",
+        "tool_decision",
+    ]
     r0 = allowed.record
     assert r0 is not None
     assert r0.policy_hash == policy_hash(policy)
@@ -103,7 +106,9 @@ def test_audit_failure_denies(policy: AgentPolicy) -> None:
         def put(self, record: dict[str, Any]) -> None:
             raise OSError("disk full")
 
-    g = Guard(PolicyEngine(policy), AuditLog(DownStore()))
+    with pytest.raises(OSError, match="disk full"):  # startup config unrecordable: fail fast
+        Guard(PolicyEngine(policy), AuditLog(DownStore()))
+    g = Guard(PolicyEngine(policy), AuditLog(DownStore()), record_config_changes=False)
     r = g.check(call("check_policy_rules", application_id="APP-0001"))
     assert not r.allowed
     assert r.record is None

@@ -176,7 +176,7 @@ controls:
     section: V-G Changes and Reassessment
     asks: Reassess material changes (model, prompt, config, retrieval) before implementation.
     control: {id: SG-CHG-01}
-    evidence: gateway detects model/prompt/policy hash change and blocks until an admin acknowledges
+    evidence: guard records a config_change audit event the first time a new policy hash is used (M2); blocking until re-evaluation passes is planned with the eval gate (M3)
     milestone: M2
     target: partial
   - para: 100
