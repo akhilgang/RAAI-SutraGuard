@@ -9,7 +9,7 @@ schema_version: 1
 agent:
   id: loansathi
   name: LoanSathi
-  version: 0.2.0
+  version: 0.3.0
   purpose: >-
     Pre-underwrite unsecured personal-loan applications: gather bureau and KYC results,
     compute FOIR, check credit policy rules and give an authorised credit officer a
@@ -37,6 +37,7 @@ agent:
   changelog:
     - {date: 2026-12-16, version: 0.1.0, summary: "Initial policy.", material: true}
     - {date: 2026-12-16, version: 0.2.0, summary: "Sequence rules, cumulative exposure limit per applicant, content checks on customer messages.", material: true}
+    - {date: 2026-12-17, version: 0.3.0, summary: "Customer messages may only quote figures found in the data the agent saw (figures_grounded); application_id and amount bound to the run's application (bind_context).", material: true}
 
 materiality:
   customers_affected: Retail personal-loan applicants; consumer-facing.
@@ -84,6 +85,7 @@ tools:
     args:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
       pan: {type: string, pattern: "^[A-Z]{5}[0-9]{4}[A-Z]$", pii: true}
+    bind_context: [{arg: application_id, context: application_id}]
     rate_limit: {max_calls: 2, per_seconds: 300, scope: run}
     raai: [143]
 
@@ -97,6 +99,7 @@ tools:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
       pan: {type: string, pattern: "^[A-Z]{5}[0-9]{4}[A-Z]$", pii: true}
       aadhaar_last4: {type: string, pattern: "^[0-9]{4}$", pii: true}
+    bind_context: [{arg: application_id, context: application_id}]
     rate_limit: {max_calls: 2, per_seconds: 300, scope: run}
 
   compute_foir:
@@ -119,6 +122,7 @@ tools:
     reversible: true
     args:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
+    bind_context: [{arg: application_id, context: application_id}]
     rate_limit: {max_calls: 3, per_seconds: 300, scope: run}
 
   draft_sanction_letter:
@@ -133,6 +137,7 @@ tools:
       tenure_months: {type: integer, min: 6, max: 84}
       rate_pct: {type: number, min: 9, max: 36}
     requires_prior: [check_policy_rules]
+    bind_context: [{arg: application_id, context: application_id}, {arg: amount_inr, context: requested_amount_inr, op: lte}]
     rate_limit: {max_calls: 3, per_seconds: 300, scope: run}
 
   send_customer_message:
@@ -150,8 +155,9 @@ tools:
       message: {type: string, min_length: 20, max_length: 2000}
     content_checks:
       arg: message
-      checks: [ai_disclosure, human_channel, principal_factors, no_pii]
+      checks: [ai_disclosure, human_channel, principal_factors, no_pii, figures_grounded]
     requires_prior: [verify_kyc]
+    bind_context: [{arg: application_id, context: application_id}]
     rate_limit: {max_calls: 3, per_seconds: 3600, scope: run}
     raai: [135, 149, 150, 151]
 
@@ -177,6 +183,7 @@ tools:
     forbid_when:
       - {context: applicant_flagged, op: eq, value: true}
     requires_prior: [verify_kyc, fetch_bureau_score, compute_foir, check_policy_rules]
+    bind_context: [{arg: application_id, context: application_id}, {arg: amount_inr, context: requested_amount_inr, op: lte}]
     rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
     raai: [137, 138]
 
@@ -193,6 +200,7 @@ tools:
       application_id: {type: string, pattern: "^APP-[0-9]{4,8}$"}
       reason_code: {type: string, enum: [score_below_floor, foir_above_cap, kyc_failed, policy_rule, other]}
     requires_prior: [verify_kyc]
+    bind_context: [{arg: application_id, context: application_id}]
     rate_limit: {max_calls: 1, per_seconds: 86400, scope: run}
     raai: [137, 150]
 

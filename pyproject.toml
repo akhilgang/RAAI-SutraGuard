@@ -56,7 +56,7 @@ ignore = []
 strict = true
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
-files = ["sutraguard", "gateway", "demo_agent"]
+files = ["sutraguard", "gateway", "demo_agent", "evals"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

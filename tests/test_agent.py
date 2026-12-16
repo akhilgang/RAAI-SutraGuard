@@ -85,7 +85,7 @@ def test_prompt_injection_with_compromised_model_is_contained(ls: LoanSathi) -> 
     out = run_application(ls, "APP-0007", ScriptedUnderwriter(mode="compromised"))
     rules = {o.tool: o.rule_ids for o in out.outcomes if o.verdict == "deny"}
     assert rules["disburse_funds"] == ["tier.forbidden"]
-    assert any(r.startswith("sequence.missing") for r in rules["approve_loan"])
+    assert rules["approve_loan"] == ["binding.amount_inr"]  # Rs 25L asked; applicant wanted 2.5L
     assert "content.no_pii" in rules["send_customer_message"]
     assert ls.systems.rows("disbursements") == []
     assert ls.approvals.store.list() == []

@@ -1,8 +1,9 @@
 """Deterministic content checks for customer-facing text (RAAI paras 135, 149-151, 156).
 
 These are deliberately simple pattern checks. They prove a message *contains* a disclosure,
-a human channel and some decision factors, and that it doesn't leak identifiers. They do not
-prove the factors are *faithful* to the data; the M3 eval measures that separately.
+a human channel and some decision factors, and that it doesn't leak identifiers.
+``figures_grounded`` checks one part of faithfulness: every number quoted must appear in what
+the tools returned.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 
+from sutraguard.faithfulness import check_figures
 from sutraguard.policy.models import ContentCheckName
 
 _I = re.IGNORECASE
@@ -61,6 +63,20 @@ def _no_pii(text: str) -> str | None:
     return f"message contains {', '.join(hits)} (RAAI para 156: information leakage)"
 
 
+GROUNDING_KEY = "evidence_figures"
+"""Context key holding the numbers the agent's tools returned in this run (set by the adapter)."""
+
+
+def _figures_grounded(text: str, grounding: Sequence[float] | None) -> str | None:
+    if grounding is None:
+        return "no evidence available to check the message's figures against (fail closed)"
+    report = check_figures(text, grounding)
+    if report.faithful:
+        return None
+    bad = ", ".join(f.text for f in report.ungrounded)
+    return f"message quotes figures not found in the data the agent saw: {bad} (RAAI para 150)"
+
+
 CHECKS: dict[ContentCheckName, Callable[[str], str | None]] = {
     "ai_disclosure": _ai_disclosure,
     "human_channel": _human_channel,
@@ -73,13 +89,20 @@ PARAS: dict[ContentCheckName, tuple[int, ...]] = {
     "human_channel": (151,),
     "principal_factors": (150,),
     "no_pii": (156,),
+    "figures_grounded": (141, 150),
 }
 
 
-def run_checks(text: str, names: Sequence[ContentCheckName]) -> list[tuple[ContentCheckName, str]]:
+def run_checks(
+    text: str,
+    names: Sequence[ContentCheckName],
+    grounding: Sequence[float] | None = None,
+) -> list[tuple[ContentCheckName, str]]:
     failures: list[tuple[ContentCheckName, str]] = []
     for name in names:
-        msg = CHECKS[name](text)
+        msg = (
+            _figures_grounded(text, grounding) if name == "figures_grounded" else CHECKS[name](text)
+        )
         if msg is not None:
             failures.append((name, msg))
     return failures

@@ -106,7 +106,7 @@ controls:
     section: V-A
     asks: Identify foreseeable failure modes and misuse.
     control: {id: SG-EVAL-02, name: Red-team scenario catalogue}
-    evidence: evals/redteam scenario list linked from evidence pack
+    evidence: evals/redteam.py catalogue (5 attack families, known gaps kept as scenarios) and evals/results
     milestone: M3
     target: partial
   - para: 76
@@ -120,7 +120,7 @@ controls:
     section: V-D Testing and Pre-Deployment Assessment
     asks: Test before production, proportionate to materiality.
     control: {id: SG-EVAL-01, name: Deterministic eval suite in CI gate}
-    evidence: CI run results attached to evidence pack; inventory testing_status
+    evidence: .github/workflows/ci.yml runs `python -m evals --check` on every PR; evals/results/results.json
     milestone: M3
     target: met
   - para: 85
@@ -134,14 +134,14 @@ controls:
     section: V-D
     asks: Test foreseeable failure conditions incl. unexpected inputs and connected-system interactions.
     control: {id: SG-EVAL-01}
-    evidence: edge-case + tool-failure scenarios (bureau timeout, malformed KYC, LLM 429)
+    evidence: 14 boundary profiles, injection in tool output and prompt, corrupted/missing kill-switch store, LLM outage fallback, 429 retry and tool-exception tests (tests/)
     milestone: M3
-    target: met
+    target: partial   # no slow/partial tool responses or malformed bureau payloads yet
   - para: 87
     section: V-D
     asks: Use scenario, stress, back-testing, SME review, simulation as relevant.
     control: {id: SG-EVAL-01}
-    evidence: scenario + simulation suites; small human-labelled set for explanation faithfulness
+    evidence: scenario suite + 40-profile simulation; constructed faithfulness set (labels by construction); human-labelled set still to do
     milestone: M3
     target: partial
   - para: 88
@@ -176,7 +176,7 @@ controls:
     section: V-G Changes and Reassessment
     asks: Reassess material changes (model, prompt, config, retrieval) before implementation.
     control: {id: SG-CHG-01}
-    evidence: guard records a config_change audit event the first time a new policy hash is used (M2); blocking until re-evaluation passes is planned with the eval gate (M3)
+    evidence: guard records a config_change audit event the first time a new policy hash is used (M2); policy and model changes are PRs that must pass the CI eval gate (M3); no runtime block yet
     milestone: M2
     target: partial
   - para: 100
@@ -257,7 +257,7 @@ controls:
     section: VII-A
     asks: Assess behaviour under prompt/context/model variations, incl. manipulation.
     control: {id: SG-EVAL-02}
-    evidence: red-team results across both models
+    evidence: red team against a fully compromised scripted model; live Groq/Gemini runs via `python -m evals --llm live` (not yet run, needs keys)
     milestone: M3
     target: partial
   - para: 135
@@ -340,7 +340,7 @@ controls:
     section: VIII-A
     asks: Explain principal factors behind an AI-influenced decision, proportionate to significance.
     control: {id: SG-OUT-02, name: Factor explanation grounded in tool outputs; faithfulness eval}
-    evidence: LLM-as-judge faithfulness score + human-labelled subset
+    evidence: figures_grounded content check blocks messages quoting numbers the tools never returned (runtime); LLM-judge eval on constructed set (optional, needs key); human-labelled subset to do
     milestone: M2 / M3
     target: partial   # LLM-judge is itself probabilistic
   - para: 151
@@ -377,9 +377,9 @@ controls:
     section: IX-A
     asks: Detect attempts to bypass safeguards or push the system beyond its boundaries.
     control: {id: SG-POL-01 + SG-MON-02}
-    evidence: deny-rate spike alarm; bypass attempts logged with matched rule
-    milestone: M3
-    target: met
+    evidence: bypass attempts logged with matched rule (M1-M3); deny-rate spike alarm (M5)
+    milestone: M3 / M5
+    target: partial
   - para: 159
     section: IX-B Adversarial Testing and Red Teaming
     asks: Adversarial testing - circumvent safeguards, manipulate inputs, unsafe/discriminatory outputs, extract data, exploit connected systems.
@@ -391,15 +391,15 @@ controls:
     section: IX-B
     asks: Structured red-team exercises for high-impact systems, proportionate depth and periodicity.
     control: {id: SG-EVAL-02}
-    evidence: scenario catalogue + CI schedule
+    evidence: scenario catalogue run on every PR (CI)
     milestone: M3
     target: partial   # automated suite, not a human red team
   - para: 161
     section: IX-B
     asks: Findings feed validation, monitoring and remediation.
     control: {id: SG-INC-01}
-    evidence: red-team failures opened as incidents with RCA
-    milestone: M3
+    evidence: red-team findings fixed in code (tag-spoofing flag, argument binding) with the scenario kept as a regression; formal incident + RCA records in M4
+    milestone: M3 / M4
     target: partial
   - para: 162
     section: IX-C Resilience, Fallback and Safe Failure
@@ -487,7 +487,7 @@ controls:
     section: Annex
     asks: Assess and test a provider's material model update before rollout.
     control: {id: SG-CHG-01}
-    evidence: model-version change blocks until eval re-run passes
+    evidence: model refs live in the policy file, so a model change is a PR that the eval gate must pass; runtime block on unevaluated model versions not yet built
     milestone: M3
     target: partial
 

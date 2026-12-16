@@ -22,6 +22,8 @@ ESCALATION: Final = (140, 43)
 RATE_LIMIT: Final = (141, 158)
 # Sequence rules: compounded errors across tools.
 SEQUENCE: Final = (141,)
+# Arguments bound to system-of-record facts: least privilege, compounded errors.
+BINDING: Final = (139, 141)
 # Cumulative exposure: more human control for higher consequence; bypass by splitting.
 EXPOSURE: Final = (140, 158)
 # Independent means to intervene, suspend or terminate; kill switch.
@@ -39,6 +41,7 @@ ALL_CITED: Final = frozenset(
     + ESCALATION
     + RATE_LIMIT
     + SEQUENCE
+    + BINDING
     + EXPOSURE
     + (135, 149, 150, 151, 156)  # content checks, see sutraguard.checks.PARAS
     + KILL_SWITCH

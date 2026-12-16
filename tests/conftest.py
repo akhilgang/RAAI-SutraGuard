@@ -50,7 +50,12 @@ def make_policy(policy_dict: dict[str, Any]):  # type: ignore[no-untyped-def]
 
 
 PRIORS = ("verify_kyc", "fetch_bureau_score", "compute_foir", "check_policy_rules")
-CTX = {"applicant_flagged": False, "applicant_id": "CUST-0001"}
+CTX = {
+    "applicant_flagged": False,
+    "applicant_id": "CUST-0001",
+    "application_id": "APP-0001",
+    "requested_amount_inr": 2_500_000,
+}
 
 
 def with_priors(engine: PolicyEngine, run_id: str = "run-1") -> PolicyEngine:
@@ -71,7 +76,13 @@ def call(
     agent_id: str = "loansathi",
     **args: Any,
 ) -> ToolCall:
-    return ToolCall(agent_id=agent_id, tool=tool, args=args, run_id=run_id, context=context or {})
+    return ToolCall(
+        agent_id=agent_id,
+        tool=tool,
+        args=args,
+        run_id=run_id,
+        context=CTX if context is None else context,
+    )
 
 
 GOOD_APPROVAL = {

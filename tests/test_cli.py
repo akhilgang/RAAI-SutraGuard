@@ -10,6 +10,10 @@ from conftest import POLICY_PATH
 from sutraguard.cli import main
 
 P = str(POLICY_PATH)
+CLI_CTX = (
+    '{"applicant_flagged": false, "applicant_id": "CUST-1", "application_id": "APP-0001", '
+    '"requested_amount_inr": 2500000}'
+)
 APPROVE = json.dumps(
     {"application_id": "APP-0001", "amount_inr": 800000, "tenure_months": 36, "rate_pct": 14.5}
 )
@@ -55,7 +59,7 @@ def test_evaluate_without_db(capsys: pytest.CaptureFixture[str]) -> None:
         "--args",
         APPROVE,
         "--context",
-        '{"applicant_flagged": false, "applicant_id": "CUST-1"}',
+        CLI_CTX,
         "--completed",
         "verify_kyc,fetch_bureau_score,compute_foir,check_policy_rules",
     )
@@ -90,7 +94,7 @@ def test_full_flow_and_tamper_detection(capsys: pytest.CaptureFixture[str], tmp_
             "--args",
             args,
             "--context",
-            '{"applicant_flagged": false, "applicant_id": "CUST-1"}',
+            CLI_CTX,
             "--completed",
             "verify_kyc,fetch_bureau_score,compute_foir,check_policy_rules",
             "--db",

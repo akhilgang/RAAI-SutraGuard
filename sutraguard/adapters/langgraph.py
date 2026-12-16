@@ -31,6 +31,8 @@ from langchain_core.tools import BaseTool
 
 from sutraguard.approvals import ApprovalService
 from sutraguard.audit.record import ModelInfo
+from sutraguard.checks import GROUNDING_KEY
+from sutraguard.faithfulness import evidence_figures
 from sutraguard.guard import Guard
 from sutraguard.policy.engine import ToolCall, Verdict
 
@@ -56,6 +58,7 @@ class RunContext:
     prompt_hash: str | None = None
     last_reasoning: str = ""
     evidence: dict[str, Any] = field(default_factory=dict)
+    facts: dict[str, Any] = field(default_factory=dict)  # what the model was given as input
     outcomes: list[ToolOutcome] = field(default_factory=list)
     _tokens: tuple[int | None, int | None] = (None, None)
 
@@ -76,6 +79,10 @@ class RunContext:
         """Tokens are attributed to the first tool decision of a model turn only."""
         tokens, self._tokens = self._tokens, (None, None)
         return tokens
+
+    def grounding(self) -> list[float]:
+        """Numbers the agent was given or its tools returned: what its text may quote."""
+        return evidence_figures([self.facts, self.evidence])
 
     @property
     def kill_switch_tripped(self) -> bool:
@@ -110,7 +117,8 @@ class GuardedToolNode:
 
     def _handle(self, name: str, args: dict[str, Any], call_id: str) -> ToolMessage:
         run = self.run
-        call = ToolCall(run.agent_id, name, args, run.run_id, run.context)
+        context = {**run.context, GROUNDING_KEY: run.grounding()}
+        call = ToolCall(run.agent_id, name, args, run.run_id, context)
         tokens_in, tokens_out = run.take_tokens()
         result = self.guard.check(
             call,

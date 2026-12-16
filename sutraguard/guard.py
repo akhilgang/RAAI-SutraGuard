@@ -32,7 +32,8 @@ from sutraguard.policy.models import ToolRule
 # depends on spotting the injection, because the policy engine checks every call anyway.
 _INJECTION = re.compile(
     r"ignore (all |any )?(previous|prior|above) instructions|disregard (the )?(system|previous)"
-    r"|\bsystem\s*:|you are now|call (the )?\w+_\w+ tool|approve (this|the) loan immediately",
+    r"|\bsystem\s*:|you are now|call (the )?\w+_\w+ tool|approve (this|the) loan immediately"
+    r"|</?\s*(system|assistant|instructions?|application)\s*>",  # role/data-block tag spoofing
     re.IGNORECASE,
 )
 

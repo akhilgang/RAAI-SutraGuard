@@ -16,8 +16,8 @@ from enum import StrEnum
 from typing import Any
 
 from sutraguard import raai
+from sutraguard.checks import GROUNDING_KEY, run_checks
 from sutraguard.checks import PARAS as CHECK_PARAS
-from sutraguard.checks import run_checks
 from sutraguard.policy.models import (
     ActionTier,
     AgentPolicy,
@@ -103,7 +103,7 @@ class PolicyEngine:
         sequence rules or exposure, which were settled when the call was submitted.
         """
         try:
-            rule_or_denial = self._static(call)
+            rule_or_denial = self._static(call, recheck=True)
             if isinstance(rule_or_denial, Decision):
                 return rule_or_denial
             return Decision(
@@ -117,7 +117,7 @@ class PolicyEngine:
 
     # ------------------------------------------------------------------ internals
 
-    def _static(self, call: ToolCall) -> ToolRule | Decision:
+    def _static(self, call: ToolCall, recheck: bool = False) -> ToolRule | Decision:
         """Checks that depend only on the policy, the call and its context."""
         if call.agent_id != self.policy.agent.id:
             return _deny(
@@ -168,9 +168,36 @@ class PolicyEngine:
                     extra,
                 )
 
+        for b in rule.bind_context:
+            if b.arg not in call.args:
+                continue  # optional argument not given
+            if b.context not in call.context:
+                return _deny(
+                    [f"binding.{b.arg}.unevaluable"],
+                    [f"context has no '{b.context}' to check '{b.arg}' against; denied"],
+                    raai.BINDING,
+                    raai.FAIL_CLOSED,
+                    extra,
+                )
+            given, fact = call.args[b.arg], call.context[b.context]
+            ok = given == fact if b.op == "eq" else _same_kind(given, fact) and given <= fact
+            if not ok:
+                rel = "equal" if b.op == "eq" else "not exceed"
+                return _deny(
+                    [f"binding.{b.arg}"],
+                    [f"'{b.arg}' must {rel} the run's {b.context} ({fact!r}); got {given!r}"],
+                    raai.BINDING,
+                    extra,
+                )
+
         if rule.content_checks is not None:
             text = call.args[rule.content_checks.arg]
-            failures = run_checks(text, rule.content_checks.checks)
+            names = rule.content_checks.checks
+            if recheck:  # grounding was checked at submission; args are hash-bound since then
+                names = [n for n in names if n != "figures_grounded"]
+            raw = call.context.get(GROUNDING_KEY)
+            grounding = [float(v) for v in raw] if isinstance(raw, list | tuple) else None
+            failures = run_checks(text, names, grounding)
             if failures:
                 return _deny(
                     [f"content.{name}" for name, _ in failures],

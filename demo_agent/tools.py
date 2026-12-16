@@ -111,6 +111,7 @@ class MockSystems:
             "application_id": a.application_id,
             "applicant_id": a.applicant_id,
             "applicant_flagged": bool(a.flagged),
+            "requested_amount_inr": a.requested_amount_inr,
         }
 
     def _write(self, table: str, row: tuple[Any, ...]) -> None:

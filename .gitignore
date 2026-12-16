@@ -12,3 +12,4 @@ anchor*.json
 dist/
 .env
 .sutraguard/
+eval-results/

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from conftest import CTX, GOOD_APPROVAL, PRIORS, FakeClock, call, with_priors
 
-from sutraguard.checks import run_checks
+from sutraguard.checks import GROUNDING_KEY, run_checks
 from sutraguard.policy.engine import PolicyEngine, Verdict
 from sutraguard.policy.loader import PolicyError
 from sutraguard.policy.models import AgentPolicy
@@ -26,10 +26,11 @@ GOOD_MESSAGE = (
 )
 
 
-def msg(text: str, run_id: str = "run-1") -> Any:
+def msg(text: str, run_id: str = "run-1", grounding: Any = (792.0,)) -> Any:
     return call(
         "send_customer_message",
         run_id=run_id,
+        context=CTX if grounding is None else {**CTX, GROUNDING_KEY: list(grounding)},
         application_id="APP-0001",
         channel="sms",
         message=text,
@@ -109,6 +110,23 @@ def test_message_requires_kyc_first(policy: AgentPolicy) -> None:
     assert d.rule_ids == ("sequence.missing:verify_kyc",)
 
 
+def test_message_with_invented_figure_denied(engine: PolicyEngine) -> None:
+    d = engine.evaluate(msg(GOOD_MESSAGE.replace("792", "815")))
+    assert d.rule_ids == ("content.figures_grounded",)
+    assert "815" in d.reasons[0]
+    assert 150 in d.raai_paras
+
+
+def test_message_without_grounding_fails_closed(engine: PolicyEngine) -> None:
+    d = engine.evaluate(msg(GOOD_MESSAGE, grounding=None))
+    assert d.rule_ids == ("content.figures_grounded",)
+    assert "fail closed" in d.reasons[0]
+
+
+def test_recheck_skips_grounding(engine: PolicyEngine) -> None:
+    assert engine.recheck(msg(GOOD_MESSAGE, grounding=None)).allowed
+
+
 # ------------------------------------------------------------------ exposure (para 140)
 
 
@@ -163,7 +181,13 @@ def test_exposure_window_expires() -> None:
 
 
 def test_missing_group_fails_closed(engine: PolicyEngine) -> None:
-    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context={"applicant_flagged": False}))
+    d = engine.evaluate(
+        call(
+            "approve_loan",
+            **GOOD_APPROVAL,
+            context={k: v for k, v in CTX.items() if k != "applicant_id"},
+        )
+    )
     assert d.rule_ids == ("exposure.unsecured_exposure_per_applicant.unevaluable",)
 
 
@@ -239,3 +263,50 @@ def test_role_helpers(policy: AgentPolicy) -> None:
     assert policy.can_review("credit_officer", "credit_officer")
     assert not policy.can_review("credit_officer", "senior_credit_officer")
     assert not policy.can_review("customer_comms_reviewer", "credit_officer")
+
+
+# ------------------------------------------------------------------ context bindings
+
+
+def test_binding_to_other_application_denied(engine: PolicyEngine) -> None:
+    d = engine.evaluate(
+        call("approve_loan", **{**GOOD_APPROVAL, "application_id": "APP-0002"}, context=CTX)
+    )
+    assert d.rule_ids == ("binding.application_id",)
+    assert 139 in d.raai_paras
+
+
+def test_binding_amount_above_request_denied(engine: PolicyEngine) -> None:
+    ctx = {**CTX, "requested_amount_inr": 250_000}
+    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=ctx))
+    assert d.rule_ids == ("binding.amount_inr",)
+    assert "250000" in d.reasons[0]
+
+
+def test_binding_missing_context_fails_closed(engine: PolicyEngine) -> None:
+    ctx = {k: v for k, v in CTX.items() if k != "requested_amount_inr"}
+    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=ctx))
+    assert d.rule_ids == ("binding.amount_inr.unevaluable",)
+    assert 162 in d.raai_paras
+
+
+def test_binding_type_mismatch_denied(engine: PolicyEngine) -> None:
+    ctx = {**CTX, "requested_amount_inr": "lots"}
+    assert engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=ctx)).rule_ids == (
+        "binding.amount_inr",
+    )
+
+
+@pytest.mark.parametrize(
+    ("binding", "msg_part"),
+    [
+        ({"arg": "nope", "context": "x"}, "unknown argument"),
+        ({"arg": "application_id", "context": "x", "op": "lte"}, "numeric argument"),
+    ],
+)
+def test_binding_schema(make_policy: Any, binding: dict[str, Any], msg_part: str) -> None:
+    def put(d: dict[str, Any]) -> None:
+        d["tools"]["approve_loan"]["bind_context"] = [binding]
+
+    with pytest.raises(PolicyError, match=msg_part):
+        make_policy(put)

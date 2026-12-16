@@ -151,6 +151,19 @@ class RateLimit(_Strict):
     scope: Literal["agent", "run"] = "run"
 
 
+class ContextBinding(_Strict):
+    """Tie an argument to a fact from the system of record.
+
+    ``application_id`` must equal the run's application, ``amount_inr`` must not exceed what the
+    applicant asked for. Without this, a hijacked model working one application could act on
+    another, or approve more than was requested.
+    """
+
+    arg: str
+    context: str
+    op: Literal["eq", "lte"] = "eq"
+
+
 class Escalation(_Strict):
     """When all conditions hold, the approval must come from a more senior role."""
 
@@ -158,7 +171,9 @@ class Escalation(_Strict):
     approver_role: str
 
 
-ContentCheckName = Literal["ai_disclosure", "human_channel", "no_pii", "principal_factors"]
+ContentCheckName = Literal[
+    "ai_disclosure", "figures_grounded", "human_channel", "no_pii", "principal_factors"
+]
 
 
 class ContentChecks(_Strict):
@@ -194,6 +209,7 @@ class ToolRule(_Strict):
         "(para 141: compounded errors across tools).",
     )
     content_checks: ContentChecks | None = None
+    bind_context: list[ContextBinding] = Field(default_factory=list)
     raai: list[int] = Field(default_factory=list, description="Extra RAAI paragraphs to cite.")
 
     @model_validator(mode="after")
@@ -206,6 +222,11 @@ class ToolRule(_Strict):
             spec = self.args.get(self.content_checks.arg)
             if spec is None or spec.type != "string":
                 raise ValueError("content_checks.arg must name a string argument of the tool")
+        for b in self.bind_context:
+            if b.arg not in self.args:
+                raise ValueError(f"bind_context names unknown argument '{b.arg}'")
+            if b.op == "lte" and self.args[b.arg].type not in ("integer", "number"):
+                raise ValueError(f"bind_context 'lte' needs a numeric argument, not '{b.arg}'")
         return self
 
 

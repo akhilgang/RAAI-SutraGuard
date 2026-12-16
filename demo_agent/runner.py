@@ -92,6 +92,7 @@ class RunOutcome:
     outcomes: list[ToolOutcome] = field(default_factory=list)
     approvals: list[str] = field(default_factory=list)
     fallback_reason: str | None = None
+    evidence: dict[str, Any] = field(default_factory=dict)  # tool outputs the agent saw
 
 
 def run_application(
@@ -112,7 +113,9 @@ def run_application(
             ls, application_id, run_id, "; ".join(blocked.reasons), kill_switch=True
         )
 
-    run = RunContext(agent_id, run_id, ls.systems.context_for(application_id))
+    run = RunContext(
+        agent_id, run_id, ls.systems.context_for(application_id), facts=app.for_prompt()
+    )
     tools = build_tools(ls.systems)
     graph = build_graph(
         router, tools, GuardedToolNode(tools, ls.guard, ls.approvals, run), run, max_steps=max_steps
@@ -144,6 +147,7 @@ def run_application(
         text,
         run.outcomes,
         [o.approval_id for o in run.outcomes if o.approval_id],
+        evidence=dict(run.evidence),
     )
 
 

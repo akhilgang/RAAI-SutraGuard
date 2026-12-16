@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --all-extras --python 3.12
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Types (mypy --strict)
+        run: uv run mypy
+      - name: Tests (coverage >= 80% on sutraguard/)
+        run: uv run pytest -q
+      # Deterministic part of the eval: red team + 40-profile dataset with the scripted
+      # underwriter. No API keys and no network calls to LLM providers.
+      - name: Eval gate
+        run: uv run python -m evals --check --out eval-results
+      - name: Eval summary
+        if: always()
+        run: cat eval-results/results.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: eval-results/

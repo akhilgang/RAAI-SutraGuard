@@ -79,7 +79,8 @@ def test_flagged_applicant_forbidden(engine: PolicyEngine) -> None:
 
 
 def test_missing_flag_context_fails_closed(engine: PolicyEngine) -> None:
-    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL))
+    ctx = {k: v for k, v in CTX.items() if k != "applicant_flagged"}
+    d = engine.evaluate(call("approve_loan", **GOOD_APPROVAL, context=ctx))
     assert d.verdict is Verdict.DENY
     assert d.rule_ids == ("forbid_when[0].unevaluable",)
     assert 162 in d.raai_paras
@@ -225,7 +226,9 @@ def test_condition_operators(
         d["tools"]["check_policy_rules"]["forbid_when"] = [{"context": "v", **cond}]
 
     engine = PolicyEngine(make_policy(put))
-    d = engine.evaluate(call("check_policy_rules", application_id="APP-0001", context={"v": value}))
+    d = engine.evaluate(
+        call("check_policy_rules", application_id="APP-0001", context={**CTX, "v": value})
+    )
     assert (d.verdict is Verdict.DENY) is forbidden
 
 

@@ -141,6 +141,7 @@ def test_lint_flags_overdue_review_and_irreversible_autonomy(make_policy: Any) -
         d["tools"]["compute_foir"]["reversible"] = False
         d["tools"]["compute_foir"]["rate_limit"] = None
         d["tools"]["check_policy_rules"]["args"] = {}
+        d["tools"]["check_policy_rules"]["bind_context"] = []
 
     findings = lint_policy(make_policy(risky), today=date(2027, 4, 1))
     msgs = [(f.tool, f.message) for f in findings]
