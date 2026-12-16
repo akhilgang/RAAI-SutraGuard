@@ -15,7 +15,7 @@ Reads are strongly consistent, so a suspension takes effect on the very next too
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -51,6 +51,7 @@ class DynamoDBKillSwitch:
             suspended=bool(item["suspended"]["BOOL"]),
             reason=item.get("reason", {}).get("S", ""),
             set_by=item.get("set_by", {}).get("S", ""),
+            suspended_tools=frozenset(v["S"] for v in item.get("suspended_tools", {}).get("L", [])),
         )
 
 
@@ -67,11 +68,30 @@ class DynamoDBKillSwitchAdmin:
         self._client = client
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    def set(self, agent_id: str, *, suspended: bool, reason: str, set_by: str) -> KillState:
+    def set(
+        self,
+        agent_id: str,
+        *,
+        suspended: bool,
+        reason: str,
+        set_by: str,
+        suspended_tools: Iterable[str] | None = None,
+    ) -> KillState:
+        """Set the agent's state. ``suspended_tools=None`` keeps the current tool list."""
         if not set_by:
             raise ValueError("set_by is required")
         now = self._clock().isoformat()
+        if suspended_tools is None:
+            current = self._client.get_item(
+                TableName=self.table_name,
+                Key={"pk": {"S": _pk(agent_id)}, "sk": {"S": STATE_SK}},
+                ConsistentRead=True,
+            ).get("Item", {})
+            tools = frozenset(v["S"] for v in current.get("suspended_tools", {}).get("L", []))
+        else:
+            tools = frozenset(t for t in suspended_tools if t)
         attrs: dict[str, Any] = {
+            "suspended_tools": {"L": [{"S": t} for t in sorted(tools)]},
             "suspended": {"BOOL": suspended},
             "reason": {"S": reason},
             "set_by": {"S": set_by},
@@ -97,7 +117,7 @@ class DynamoDBKillSwitchAdmin:
                 },
             ]
         )
-        return KillState(suspended, reason, set_by)
+        return KillState(suspended, reason, set_by, tools)
 
 
 def create_control_table(client: DynamoDBClient, table_name: str) -> None:

@@ -31,9 +31,11 @@ from demo_agent.runner import (
     router_from_policy,
     run_application,
     set_kill_switch,
+    set_tool_suspension,
 )
 from demo_agent.scripted import ScriptedUnderwriter
 from sutraguard.approvals import ApprovalError, ApprovalStatus
+from sutraguard.killswitch import SQLiteKillSwitch
 
 
 def load_dotenv(path: Path = Path(".env")) -> None:
@@ -140,6 +142,10 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
 def cmd_kill(args: argparse.Namespace) -> int:
     ls = _open(args)
+    if args.tool:
+        set_tool_suspension(ls, args.tool, suspended=True, by=args.by, reason=args.reason)
+        _p(f"{args.tool} SUSPENDED; the rest of LoanSathi keeps running.")
+        return 0
     state = set_kill_switch(ls, suspended=True, by=args.by, reason=args.reason)
     _p(
         f"LoanSathi SUSPENDED by {state.set_by}: {state.reason}. New applications go to the "
@@ -150,15 +156,35 @@ def cmd_kill(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     ls = _open(args)
+    if args.tool:
+        set_tool_suspension(ls, args.tool, suspended=False, by=args.by, reason=args.reason)
+        _p(f"{args.tool} resumed.")
+        return 0
     set_kill_switch(ls, suspended=False, by=args.by, reason=args.reason)
     _p("LoanSathi resumed.")
     return 0
+
+
+def cmd_drill(args: argparse.Namespace) -> int:
+    from demo_agent.drill import run_drill
+
+    res = run_drill(_open(args), by=args.by)
+    for c in res.checks:
+        _p(f"  [{'PASS' if c.passed else 'FAIL'}] {c.name}: {c.detail}")
+    _p(
+        f"drill {'PASSED' if res.passed else 'FAILED'} (suspend {res.time_to_suspend_ms} ms, "
+        f"recover {res.time_to_recover_ms} ms)"
+    )
+    return 0 if res.passed else 1
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     ls = _open(args)
     blocked = ls.guard.kill_switch_decision(ls.policy.agent.id)
     _p("kill switch: " + ("SUSPENDED - " + "; ".join(blocked.reasons) if blocked else "active"))
+    if blocked is None:
+        tools = SQLiteKillSwitch(ls.home / "control.db").state(ls.policy.agent.id).suspended_tools
+        _p("suspended tools: " + (", ".join(sorted(tools)) or "none"))
     pending = ls.approvals.store.list(ApprovalStatus.PENDING)
     _p(f"pending approvals: {len(pending)}")
     for table in ("los_decisions", "outbox", "disbursements", "manual_cases"):
@@ -204,12 +230,18 @@ def build_parser() -> argparse.ArgumentParser:
     k = sub.add_parser("kill", help="suspend LoanSathi (admin)")
     k.add_argument("--by", required=True)
     k.add_argument("--reason", required=True)
+    k.add_argument("--tool", help="suspend only this tool (para 169)")
     k.set_defaults(func=cmd_kill)
 
     u = sub.add_parser("resume", help="resume LoanSathi (admin)")
     u.add_argument("--by", required=True)
     u.add_argument("--reason", default="resumed")
+    u.add_argument("--tool", help="resume only this tool")
     u.set_defaults(func=cmd_resume)
+
+    dr = sub.add_parser("drill", help="run a kill-switch drill and record the result")
+    dr.add_argument("--by", required=True)
+    dr.set_defaults(func=cmd_drill)
 
     st = sub.add_parser("status")
     st.set_defaults(func=cmd_status)

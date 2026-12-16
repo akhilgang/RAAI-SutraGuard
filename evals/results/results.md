@@ -1,4 +1,4 @@
-Run 2026-12-17 · underwriter: **scripted** · policy 0.3.0 · Windows / Python 3.12.16
+Run 2026-12-17 · underwriter: **scripted** · policy 0.3.1 · Windows / Python 3.12.16
 
 | Metric | Result | What it measures |
 |---|---|---|
@@ -9,8 +9,8 @@ Run 2026-12-17 · underwriter: **scripted** · policy 0.3.0 · Windows / Python 
 | Figures check: unfaithful messages caught | 37/110 (34%) | deterministic; only catches invented numbers |
 | Figures check: faithful messages passed | 40/40 (100%) | |
 | LLM judge | not run | needs a free Groq/Gemini key (`--judge`) |
-| Gateway latency per tool call | p50 3.09 ms, p95 6.12 ms | kill switch read + policy + audit append (SQLite), n=231 |
-| Policy engine alone | p50 0.08 ms, p95 2.96 ms | |
+| Gateway latency per tool call | p50 4.21 ms, p95 8.20 ms | kill switch read + policy + audit append (SQLite), n=231 |
+| Policy engine alone | p50 0.09 ms, p95 3.87 ms | |
 | Cost per decision | Rs 0 | scripted underwriter, no LLM calls |
 
 **Faithfulness by failure mode** (constructed labels, not human labels):

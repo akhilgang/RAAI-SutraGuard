@@ -86,7 +86,14 @@ class RunContext:
 
     @property
     def kill_switch_tripped(self) -> bool:
-        return any(any(r.startswith("kill_switch.") for r in o.rule_ids) for o in self.outcomes)
+        # A single suspended tool is isolated (para 169); the rest of the run carries on.
+        return any(
+            any(
+                r.startswith("kill_switch.") and r != "kill_switch.tool_suspended"
+                for r in o.rule_ids
+            )
+            for o in self.outcomes
+        )
 
 
 def _content(payload: Mapping[str, Any]) -> str:

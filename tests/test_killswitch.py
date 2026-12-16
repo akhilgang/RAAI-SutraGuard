@@ -15,6 +15,7 @@ from sutraguard.audit.chain import AuditLog
 from sutraguard.audit.store import InMemoryAuditStore
 from sutraguard.guard import Guard
 from sutraguard.killswitch import (
+    InMemoryKillSwitch,
     KillSwitchNotProvisioned,
     SQLiteKillSwitch,
     SQLiteKillSwitchAdmin,
@@ -106,3 +107,70 @@ def test_dynamodb_kill_switch(ddb: Any, policy: AgentPolicy) -> None:
     assert len(items) == 2
     with pytest.raises(ValueError, match="set_by"):
         admin.set("loansathi", suspended=False, reason="x", set_by="")
+
+
+# ------------------------------------------------------------------ per-tool suspension
+
+
+def test_sqlite_tool_suspension(tmp_path: Path, policy: AgentPolicy) -> None:
+    db = tmp_path / "control.db"
+    admin = SQLiteKillSwitchAdmin(db)
+    admin.set("loansathi", suspended=False, reason="p", set_by="a")
+    admin.set(
+        "loansathi",
+        suspended=False,
+        reason="isolate",
+        set_by="risk.head",
+        suspended_tools=["send_customer_message"],
+    )
+    admin.set("loansathi", suspended=True, reason="all", set_by="risk.head")  # keeps tools
+    s = SQLiteKillSwitch(db).state("loansathi")
+    assert s.suspended_tools == frozenset({"send_customer_message"})
+    assert admin.history("loansathi")[-1]["suspended_tools"] == ["send_customer_message"]
+
+    admin.set("loansathi", suspended=False, reason="r", set_by="risk.head")
+    g = Guard(
+        PolicyEngine(policy), AuditLog(InMemoryAuditStore()), kill_switch=SQLiteKillSwitch(db)
+    )
+    assert g.kill_switch_decision("loansathi") is None
+    d = g.kill_switch_decision("loansathi", "send_customer_message")
+    assert d is not None
+    assert d.rule_ids == ("kill_switch.tool_suspended",)
+    assert 169 in d.raai_paras
+
+
+def test_old_sqlite_store_is_migrated(tmp_path: Path) -> None:
+    db = tmp_path / "control.db"
+    with sqlite3.connect(db) as c:
+        c.execute(
+            "CREATE TABLE kill_switch (agent_id TEXT PRIMARY KEY, suspended INTEGER, "
+            "reason TEXT, set_by TEXT, updated_at TEXT)"
+        )
+        c.execute(
+            "CREATE TABLE kill_switch_history (id INTEGER PRIMARY KEY, agent_id TEXT, "
+            "suspended INTEGER, reason TEXT, set_by TEXT, updated_at TEXT)"
+        )
+        c.execute("INSERT INTO kill_switch VALUES ('loansathi', 0, 'old', 'a', 'then')")
+    c.close()
+    with pytest.raises(sqlite3.OperationalError):  # reader on an unmigrated store fails...
+        SQLiteKillSwitch(db).state("loansathi")
+    SQLiteKillSwitchAdmin(db)  # ...until an admin opens it
+    assert SQLiteKillSwitch(db).state("loansathi").suspended_tools == frozenset()
+
+
+def test_in_memory_tool_suspension() -> None:
+    ks = InMemoryKillSwitch()
+    ks.set_tools("a", ["x", ""], "r", "u")
+    assert ks.state("a").suspended_tools == frozenset({"x"})
+
+
+def test_dynamodb_tool_suspension(ddb: Any) -> None:
+    reader = DynamoDBKillSwitch("sutraguard-control", ddb)
+    admin = DynamoDBKillSwitchAdmin("sutraguard-control", ddb)
+    admin.set(
+        "loansathi", suspended=False, reason="p", set_by="a", suspended_tools=["approve_loan"]
+    )
+    admin.set("loansathi", suspended=True, reason="all", set_by="a")  # keeps tools
+    s = reader.state("loansathi")
+    assert s.suspended
+    assert s.suspended_tools == frozenset({"approve_loan"})

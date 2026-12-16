@@ -91,7 +91,7 @@ class Guard:
     ) -> GuardResult:
         """Decide a new tool call and record the decision."""
         started = time.perf_counter_ns()
-        decision = self.kill_switch_decision(call.agent_id) or self.engine.evaluate(call)
+        decision = self.kill_switch_decision(call.agent_id, call.tool) or self.engine.evaluate(call)
         latency_us = (time.perf_counter_ns() - started) // 1000
         return self._record_decision(
             call, decision, latency_us, model, prompt_hash, tokens_in, tokens_out, extra
@@ -100,7 +100,7 @@ class Guard:
     def recheck_approved(self, call: ToolCall, approval_id: str, reviewer: str) -> GuardResult:
         """Re-validate an approved call right before it executes (fresh kill switch + context)."""
         started = time.perf_counter_ns()
-        decision = self.kill_switch_decision(call.agent_id) or self.engine.recheck(call)
+        decision = self.kill_switch_decision(call.agent_id, call.tool) or self.engine.recheck(call)
         latency_us = (time.perf_counter_ns() - started) // 1000
         return self._record_decision(
             call,
@@ -114,7 +114,8 @@ class Guard:
             actor=f"user:{reviewer}",
         )
 
-    def kill_switch_decision(self, agent_id: str) -> Decision | None:
+    def kill_switch_decision(self, agent_id: str, tool: str | None = None) -> Decision | None:
+        """Deny if the agent, or (when given) this one tool, is suspended or unreadable."""
         if self.kill_switch is None:
             return None
         try:
@@ -132,6 +133,13 @@ class Guard:
                 ("kill_switch.suspended",),
                 (f"agent suspended by {state.set_by or 'unknown'}: {state.reason}",),
                 raai.KILL_SWITCH,
+            )
+        if tool is not None and tool in state.suspended_tools:
+            return Decision(
+                Verdict.DENY,
+                ("kill_switch.tool_suspended",),
+                (f"tool '{tool}' suspended by {state.set_by or 'unknown'}: {state.reason}",),
+                raai.merge(raai.KILL_SWITCH, (169,)),
             )
         return None
 

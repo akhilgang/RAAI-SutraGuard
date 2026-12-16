@@ -9,7 +9,7 @@ schema_version: 1
 agent:
   id: loansathi
   name: LoanSathi
-  version: 0.3.0
+  version: 0.3.1
   purpose: >-
     Pre-underwrite unsecured personal-loan applications: gather bureau and KYC results,
     compute FOIR, check credit policy rules and give an authorised credit officer a
@@ -33,11 +33,12 @@ agent:
     - {name: Mock credit bureau, kind: data_source, external: false, notes: "Synthetic CIBIL-style scores."}
     - {name: Mock KYC service, kind: data_source, external: false, notes: "Synthetic Aadhaar/PAN verification."}
     - {name: SutraGuard, kind: service, external: false, notes: "Policy enforcement, approvals, kill switch, audit."}
-  testing_status: "M1: policy unit tests only. Agent not yet built."
+  testing_status: "Pre-deployment: unit tests, 39-scenario red team and 40-profile eval run in CI on every change (python -m evals). Live-LLM evaluation pending."
   changelog:
     - {date: 2026-12-16, version: 0.1.0, summary: "Initial policy.", material: true}
     - {date: 2026-12-16, version: 0.2.0, summary: "Sequence rules, cumulative exposure limit per applicant, content checks on customer messages.", material: true}
     - {date: 2026-12-17, version: 0.3.0, summary: "Customer messages may only quote figures found in the data the agent saw (figures_grounded); application_id and amount bound to the run's application (bind_context).", material: true}
+    - {date: 2026-12-17, version: 0.3.1, summary: "Testing status updated after the M3 eval suite.", material: false}
 
 materiality:
   customers_affected: Retail personal-loan applicants; consumer-facing.

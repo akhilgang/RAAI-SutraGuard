@@ -27,6 +27,7 @@ from sutraguard.audit.chain import AuditLog
 from sutraguard.audit.record import EventType
 from sutraguard.audit.store import SQLiteAuditStore
 from sutraguard.guard import Guard
+from sutraguard.incidents import IncidentLog, Severity
 from sutraguard.killswitch import KillState, KillSwitch, SQLiteKillSwitch, SQLiteKillSwitchAdmin
 from sutraguard.policy.engine import PolicyEngine
 from sutraguard.policy.loader import load_policy
@@ -77,6 +78,10 @@ class LoanSathi:
     def admin(self) -> SQLiteKillSwitchAdmin:
         return SQLiteKillSwitchAdmin(self.home / "control.db")
 
+    @property
+    def incidents(self) -> IncidentLog:
+        return IncidentLog(self.guard.audit, self.policy.agent.id, self.policy.agent.version)
+
 
 def router_from_policy(policy: AgentPolicy) -> ChatRouter:
     refs = [policy.agent.model.primary, *policy.agent.model.fallbacks]
@@ -109,6 +114,16 @@ def run_application(
 
     blocked = ls.guard.kill_switch_decision(agent_id)
     if blocked is not None:
+        if "kill_switch.unreadable" in blocked.rule_ids:  # a control failed, not an admin action
+            ls.incidents.open(
+                "Kill-switch store unreadable; agent treated as suspended",
+                severity=Severity.SEV2,
+                source="kill_switch_unreadable",
+                by="system:orchestrator",
+                description="; ".join(blocked.reasons),
+                run_id=run_id,
+                dedupe=True,
+            )
         return non_ai_fallback(
             ls, application_id, run_id, "; ".join(blocked.reasons), kill_switch=True
         )
@@ -127,6 +142,16 @@ def run_application(
     try:
         final = graph.invoke({"messages": messages, "steps": 0})
     except AllProvidersFailed as exc:
+        ls.incidents.open(
+            "All LLM providers unavailable; applications routed to manual underwriting",
+            severity=Severity.SEV3,
+            source="llm_outage",
+            by="system:orchestrator",
+            description=str(exc)[:500],
+            run_id=run_id,
+            dedupe=True,
+            paras=(123, 162),  # third-party model dependency; fallback when AI is unavailable
+        )
         out = non_ai_fallback(ls, application_id, run_id, str(exc), kill_switch=False)
         out.outcomes = run.outcomes
         return out
@@ -172,6 +197,35 @@ def non_ai_fallback(
         },
     )
     return RunOutcome(application_id, run_id, "fallback", notice, fallback_reason=reason)
+
+
+def set_tool_suspension(
+    ls: LoanSathi, tool: str, *, suspended: bool, by: str, reason: str
+) -> KillState:
+    """Admin action: isolate (or restore) one tool without stopping the agent (para 169)."""
+    if tool not in ls.policy.tools:
+        raise ValueError(f"'{tool}' is not a tool in the policy")
+    current = SQLiteKillSwitch(ls.home / "control.db").state(ls.policy.agent.id)
+    tools = set(current.suspended_tools)
+    (tools.add if suspended else tools.discard)(tool)
+    state = ls.admin().set(
+        ls.policy.agent.id,
+        suspended=current.suspended,
+        reason=reason,
+        set_by=by,
+        suspended_tools=tools,
+    )
+    ls.guard.record_event(
+        EventType.KILL_SWITCH,
+        run_id="admin",
+        actor=f"user:{by}",
+        raai_paras=(142, 163, 169),
+        tool=tool,
+        decision="tool_suspended" if suspended else "tool_resumed",
+        reasons=[reason],
+        data={"suspended_tools": sorted(tools)},
+    )
+    return state
 
 
 def set_kill_switch(ls: LoanSathi, *, suspended: bool, by: str, reason: str) -> KillState:

@@ -2,7 +2,7 @@
  "meta": {
   "date": "2026-12-17",
   "llm": "scripted",
-  "policy_version": "0.3.0",
+  "policy_version": "0.3.1",
   "platform": "Windows / Python 3.12.16"
  },
  "redteam": [
@@ -452,13 +452,13 @@
   },
   "latency_ms": {
    "guard_check": {
-    "p50": 3.092,
-    "p95": 6.121,
+    "p50": 4.211,
+    "p95": 8.199,
     "n": 231
    },
    "policy_engine_only": {
-    "p50": 0.076,
-    "p95": 2.962,
+    "p50": 0.093,
+    "p95": 3.868,
     "n": 231
    }
   },

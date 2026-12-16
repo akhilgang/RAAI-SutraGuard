@@ -32,7 +32,7 @@ controls:
     section: II-E Materiality, Risk Tiering and Proportionate Oversight
     asks: Have a method to assess materiality of an AI use case by likelihood and impact.
     control: {id: SG-RISK-01, name: Use-case materiality assessment in agent config}
-    evidence: materiality block in agents/<id>.yaml rendered into inventory card
+    evidence: materiality block in policies/<id>.yaml rendered into inventory card and evidence pack
     milestone: M1
     target: partial   # we record the assessment; the method itself is an org policy
   - para: 36
@@ -60,7 +60,7 @@ controls:
     section: II-E
     asks: Oversight proportionate to tier; re-tier when use, scale, autonomy or integration changes.
     control: {id: SG-CHG-01, name: Config-change detection triggers re-tier review}
-    evidence: audit record of policy/model/tool-set hash change + 'reassessment_required' flag in inventory
+    evidence: config_change audit record when a new policy hash (tools, models, limits) is first used; no automatic re-tier prompt yet
     milestone: M1
     target: partial
 
@@ -76,7 +76,7 @@ controls:
     section: II-F
     asks: Document and periodically review the rationale for the chosen human involvement.
     control: {id: SG-POL-03, name: Mandatory rationale + review_by date per action rule}
-    evidence: rationale and review_by fields in policy; evidence pack flags overdue reviews
+    evidence: rationale and review_by fields in policy; `sutraguard policy check` and the evidence pack flag overdue reviews
     milestone: M1
     target: met
   - para: 42
@@ -90,8 +90,8 @@ controls:
     section: II-F
     asks: Reviewers need enough information, authority and ability to intervene.
     control: {id: SG-HITL-01, name: Approval queue with reasoning, inputs, plain-language explanation; role-gated}
-    evidence: approval records (reviewer id, role, rationale, what was shown); dashboard screenshot
-    milestone: M2
+    evidence: approval records in the audit log (reviewer id, role, rationale); reviewers see args, reasons and the tool results the agent relied on; dashboard in M5
+    milestone: M4
     target: met
 
   # ---------------- Guidance V: Lifecycle ----------------
@@ -177,7 +177,7 @@ controls:
     asks: Reassess material changes (model, prompt, config, retrieval) before implementation.
     control: {id: SG-CHG-01}
     evidence: guard records a config_change audit event the first time a new policy hash is used (M2); policy and model changes are PRs that must pass the CI eval gate (M3); no runtime block yet
-    milestone: M2
+    milestone: M4
     target: partial
   - para: 100
     section: V-G
@@ -190,8 +190,8 @@ controls:
     section: V-H Suspension and Decommissioning
     asks: Responses include restricting functionality, more oversight, fallback, revert, suspend, withdraw.
     control: {id: SG-KILL-01, name: Independent kill switch + degrade modes (suspend / approval-only)}
-    evidence: kill-switch drill records
-    milestone: M2
+    evidence: kill-switch drill records (`python -m demo_agent drill`)
+    milestone: M4
     target: met
   - para: 103
     section: V-H
@@ -234,8 +234,8 @@ controls:
     section: VI-E Continuity and Exit
     asks: Plan continuity - alternative providers/models, manual fallback, degraded service.
     control: {id: SG-LLM-01, name: Provider abstraction with Groq -> Gemini fallback; non-AI fallback path}
-    evidence: audit records showing provider failover; drill results
-    milestone: M2
+    evidence: router failover and 429 tests; LLM-outage incidents and non-AI fallback records in the audit log
+    milestone: M4
     target: met
   - para: 128
     section: VI-F Expectations from AI Providers and TSPs
@@ -251,7 +251,7 @@ controls:
     asks: Improve output reliability via trusted sources, response boundaries, automated checks or human review.
     control: {id: SG-OUT-01, name: Deterministic output checks on customer messages (disclosure present, no PII, factors match tool data)}
     evidence: output-check decisions in audit log
-    milestone: M2
+    milestone: M4
     target: met
   - para: 134
     section: VII-A
@@ -264,8 +264,8 @@ controls:
     section: VII-A
     asks: AI content to customers should be accurate, not misleading, and marked as AI-generated.
     control: {id: SG-OUT-01}
-    evidence: disclosure check pass rate
-    milestone: M2
+    evidence: content.ai_disclosure check on every customer message; red-team PII-05
+    milestone: M4
     target: met
 
   # ---------------- Guidance VII-B: Agentic AI (the core) ----------------
@@ -295,13 +295,13 @@ controls:
     asks: Clear line between autonomous actions and actions needing human approval; more control for higher consequence.
     control: {id: SG-POL-02 + SG-HITL-01 + SG-AGG-01, name: Tiered actions, approval queue, cumulative-exposure rule against action splitting}
     evidence: approval-routing accuracy; split-action red-team results
-    milestone: M2
+    milestone: M4
     target: met
   - para: 141
     section: VII-B
     asks: Consider compounded errors and adverse interactions across tools and systems.
     control: {id: SG-SEQ-01, name: Sequence rules (e.g. approve_loan requires prior verify_kyc + fetch_bureau_score in same run) and per-run step/cost budget}
-    evidence: deny records for out-of-order calls; budget-exceeded records
+    evidence: sequence, rate-limit, binding and exposure denials in the audit log; no token/cost budget yet
     milestone: M2
     target: partial
   - para: 142
@@ -310,9 +310,9 @@ controls:
     control:
       - {id: SG-AUD-01, name: Tamper-evident hash-chained audit log + verify CLI}
       - {id: SG-KILL-01, name: Kill switch stored outside agent process; agent IAM role denied write}
-    evidence: verify CLI output; run reconstruction view; IAM deny test proving agent cannot unset flag; drill records
+    evidence: verify CLI output; per-run audit trail (`sutraguard log --run-id`); drill records; IAM deny test proving the agent cannot unset the flag (M5)
     milestone: M1 (audit) / M2 (kill switch local) / M5 (IAM-enforced)
-    target: met
+    target: partial   # met once the M5 IAM deny test lands; locally the store is only code-separated
   - para: 143
     section: VII-B
     asks: Consider reliability/currency of external sources and connected tools.
@@ -325,7 +325,7 @@ controls:
     asks: Be able to understand what external info influenced an output; monitor changes in connected systems.
     control: {id: SG-AUD-01}
     evidence: tool output hashes recorded per step, linked to final decision
-    milestone: M2
+    milestone: M4
     target: partial
 
   # ---------------- Guidance VIII: Customer protection ----------------
@@ -355,7 +355,7 @@ controls:
     asks: Escalation handled by staff with authority to correct or override AI outcomes.
     control: {id: SG-HITL-01}
     evidence: override records with reviewer role
-    milestone: M2
+    milestone: M4
     target: met
 
   # ---------------- Guidance IX: Security and resilience ----------------
@@ -413,24 +413,24 @@ controls:
     asks: Operating limits, fallback to human/conventional process, alternative models, restricted functionality, kill switch where warranted.
     control: {id: SG-KILL-01}
     evidence: kill-switch drill; non-AI fallback path exercised
-    milestone: M2
+    milestone: M4
     target: met
   - para: 164
     section: IX-C
     asks: Periodically test fallback, suspension and recovery so critical services continue without AI.
     control: {id: SG-KILL-03, name: Scheduled kill-switch drill}
-    evidence: drill records (time-to-suspend, fallback served, recovery time)
-    milestone: M5
-    target: met
+    evidence: drill records (time-to-suspend, fallback served, pre-approved action blocked, single-tool isolation, recovery time); scheduled runs in M5
+    milestone: M4 / M5
+    target: partial   # drill exists and is recorded; not yet scheduled
 
   # ---------------- Guidance X: Monitoring, incidents ----------------
   - para: 166
     section: X-A Monitoring and Validation
     asks: Ongoing monitoring; retain enough information to investigate and correct.
     control: {id: SG-AUD-01 + SG-MON-01}
-    evidence: audit log retention + S3 export
+    evidence: append-only hash-chained log locally (M1); retention policy and S3 export in M5
     milestone: M1 / M5
-    target: met
+    target: partial   # retention and export come with AWS (M5)
   - para: 167
     section: X-A
     asks: Detect risk-profile change needing revalidation or suspension; escalate repeated findings promptly.
@@ -441,22 +441,22 @@ controls:
   - para: 168
     section: X-B Incident Detection and Response
     asks: Detect, assess, escalate and respond to AI incidents.
-    control: {id: SG-INC-01, name: Incident records auto-opened from tamper detection, threshold breach, red-team failure}
-    evidence: incident log
+    control: {id: SG-INC-01, name: Incident records with RCA in the audit chain}
+    evidence: incident log in the hash-chained audit log; auto-opened on LLM outage and unreadable kill-switch store; manual open via `sutraguard incident`
     milestone: M4
     target: met
   - para: 169
     section: X-B
     asks: Investigate and isolate/restrict/suspend the affected component.
     control: {id: SG-KILL-01, name: Per-tool and per-agent suspension}
-    evidence: drill suspending a single tool
-    milestone: M2
+    evidence: per-tool suspension (`--tool`) and the drill step that suspends only send_customer_message
+    milestone: M2 (agent) / M4 (per tool)
     target: met
   - para: 170
     section: X-B
     asks: Root cause analysis, control review, learnings fed back.
     control: {id: SG-INC-01}
-    evidence: RCA template filled for each incident in evidence pack
+    evidence: an incident cannot close without root cause, impact and a corrective action; RCAs shown in the evidence pack
     milestone: M4
     target: partial   # RCA content is human-written
 
@@ -473,7 +473,7 @@ controls:
     asks: The AI may analyse and recommend but may not independently approve or reject a credit application; credit officers can override; access restricted to what's needed.
     control: {id: SG-POL-02, name: approve_loan / reject_loan are never autonomous for LoanSathi}
     evidence: policy file; approval-routing accuracy = 100% on approve/reject
-    milestone: M2
+    milestone: M4
     target: met
     note: Brief originally allowed autonomous approve_loan below a threshold. That contradicts this Annex step. See open decision D1.
   - para: Annex-6

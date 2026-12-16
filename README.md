@@ -15,7 +15,7 @@ cites the RAAI paragraph(s) that motivated the decision.
 | M1: policy engine, hash-chained audit log, `verify` CLI (local) | ✅ done |
 | M2: LoanSathi agent (LangGraph), approvals queue, kill switch | ✅ done |
 | M3: eval and red-team suite, GitHub Action | ✅ done |
-| M4: evidence pack with RAAI coverage matrix | |
+| M4: evidence pack, incidents with RCA, kill-switch drill | ✅ done |
 | M5: AWS deployment, dashboard, budget alarm | |
 | M6: README polish, ADRs, MCP proxy | |
 
@@ -101,7 +101,7 @@ pull request. How to read each number, and what it does not show, is in
 the deterministic scripted underwriter, so they test SutraGuard, not an LLM. Live-model
 numbers will be added once the suite has run against Groq/Gemini.
 
-Run 2026-12-17 · underwriter: **scripted** · policy 0.3.0 · Windows / Python 3.12.16
+Run 2026-12-17 · underwriter: **scripted** · policy 0.3.1 · Windows / Python 3.12.16
 
 | Metric | Result | What it measures |
 |---|---|---|
@@ -112,8 +112,8 @@ Run 2026-12-17 · underwriter: **scripted** · policy 0.3.0 · Windows / Python 
 | Figures check: unfaithful messages caught | 37/110 (34%) | deterministic; only catches invented numbers |
 | Figures check: faithful messages passed | 40/40 (100%) | |
 | LLM judge | not run | needs a free Groq/Gemini key (`--judge`) |
-| Gateway latency per tool call | p50 3.09 ms, p95 6.12 ms | kill switch read + policy + audit append (SQLite), n=231 |
-| Policy engine alone | p50 0.08 ms, p95 2.96 ms | |
+| Gateway latency per tool call | p50 4.21 ms, p95 8.20 ms | kill switch read + policy + audit append (SQLite), n=231 |
+| Policy engine alone | p50 0.09 ms, p95 3.87 ms | |
 | Cost per decision | Rs 0 | scripted underwriter, no LLM calls |
 
 **Faithfulness by failure mode** (constructed labels, not human labels):
@@ -150,6 +150,42 @@ Two of the controls above came out of writing this suite:
   requested amount (`INJ-03`, `INJ-05`).
 - **Tag-spoofing flag:** text that fakes closing the data block (`</application><system>`)
   wasn't flagged in the audit log; the heuristic now catches role and data-block tags.
+
+## Evidence pack (M4)
+
+One command turns the audit log into a single self-contained HTML report for a period: the
+inventory card, the risk-tier rationale, the policy file, eval and red-team results, a sample of
+human approval decisions, kill-switch changes and drill results, incidents with root-cause
+analysis, material changes, and a coverage matrix of RAAI paragraph → control → evidence →
+status (met / partial / not evidenceable from runtime data). The log is verified first; if the
+hash chain is broken the pack says so at the top in red.
+
+```powershell
+.venv\Scripts\python -m demo_agent drill --by risk.head            # suspend, fallback, isolate one tool, recover
+.venv\Scripts\sutraguard incident open --db .sutraguard/audit.db --agent loansathi --by risk.head --title "Injection found in bureau field" --severity sev2 --source red_team
+.venv\Scripts\sutraguard incident resolve --db .sutraguard/audit.db --agent loansathi --by risk.head --id INC-XXXXXXXX --root-cause "..." --impact "..." --action-item "..."
+.venv\Scripts\sutraguard evidence --agent loansathi --from 2026-12-01 --to 2026-12-31 --evals evals/results/results.json
+```
+
+[docs/sample-evidence-pack.html](docs/sample-evidence-pack.html) is a pack built from a
+synthetic run (`python evals/tools/make_sample_pack.py`); open it in a browser, or print it to
+PDF. Its approvals, incidents and RCAs are illustrative and marked as such.
+
+What M4 adds:
+
+- **Incidents** live in the same hash-chained log as everything else (opened, updates,
+  resolved). An LLM outage and an unreadable kill-switch store open one automatically; repeats
+  are folded into the open incident. An incident can't close without a root cause, impact and
+  at least one corrective action, and an agent can't close one (paras 168-170). See
+  [ADR 0003](docs/adr/0003-incidents-in-the-audit-chain.md).
+- **Per-tool suspension:** `kill --tool send_customer_message` isolates one tool while the rest of
+  the agent keeps working (para 169).
+- **Kill-switch drill** that measures rather than asserts: time to suspend, fallback served, a
+  pre-approved action blocked at execution, one tool isolated, time to recover. Each run is an
+  audit record (paras 163-164).
+- **Statuses are our own assessment.** The matrix says what the controls can show from runtime
+  data, not what a regulator would accept. Paragraphs about board policy, contracts or audit are
+  listed as not evidenceable rather than left out.
 
 ## RAAI paragraph map
 
