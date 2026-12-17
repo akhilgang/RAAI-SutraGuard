@@ -120,6 +120,11 @@ def test_least_privilege_elsewhere() -> None:
     assert decide("console", "s3:PutObject", f"{BUCKET}/policies/x.yaml") == "implicit_deny"
     assert decide("gateway", "iam:PassRole", "*") == "implicit_deny"
     assert decide("agent", "dynamodb:Scan", STATE) == "implicit_deny"
+    # every role must be able to list policies/ (S3 hides "no such key" from roles that can't),
+    # but none can delete them
+    for role in ROLES:
+        assert decide(role, "s3:ListBucket", BUCKET) == "allow", role
+        assert decide(role, "s3:DeleteObject", f"{BUCKET}/policies/x.yaml") != "allow", role
 
 
 def test_every_template_is_valid_json_with_sids() -> None:

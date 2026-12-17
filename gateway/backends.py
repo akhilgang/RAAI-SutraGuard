@@ -91,13 +91,15 @@ class Backends:
         if not agent_id.replace("-", "").replace("_", "").isalnum():
             raise UnknownAgent(f"invalid agent id '{agent_id}'")
         if self.settings.artifact_bucket:
-            try:
-                obj = self.s3.get_object(
-                    Bucket=self.settings.artifact_bucket, Key=f"policies/{agent_id}.yaml"
-                )
+            # List first: without bucket-wide ListBucket (deliberately not granted), S3 answers
+            # a GetObject for a missing key with AccessDenied, not NoSuchKey.
+            key = f"policies/{agent_id}.yaml"
+            listed = self.s3.list_objects_v2(
+                Bucket=self.settings.artifact_bucket, Prefix=key, MaxKeys=1
+            )
+            if any(o["Key"] == key for o in listed.get("Contents", [])):
+                obj = self.s3.get_object(Bucket=self.settings.artifact_bucket, Key=key)
                 return str(obj["Body"].read().decode("utf-8"))
-            except self.s3.exceptions.NoSuchKey:
-                pass
         path = POLICY_DIR / f"{agent_id}.yaml"
         if not path.is_file():
             raise UnknownAgent(f"no policy for agent '{agent_id}'")
