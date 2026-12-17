@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from sutraguard._fs import ensure_parent as _ensure_parent
+
 
 class RunHistory(Protocol):
     def completed(self, run_id: str) -> set[str]: ...
@@ -85,6 +87,7 @@ class SQLiteExposureLedger:
 
     def __init__(self, path: str | Path, clock: Callable[[], float] = time.time) -> None:
         self.path = str(path)
+        _ensure_parent(self.path)
         self._clock = clock
         with self._conn() as conn:
             conn.execute(

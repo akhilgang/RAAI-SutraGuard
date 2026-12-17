@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sutraguard-local",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gateway.local", "--port", "8787"],
+      "port": 8787
+    }
+  ]
+}

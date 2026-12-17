@@ -1,0 +1,12 @@
+    {
+      "Sid": "ReadKillSwitch",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "${control_arn}"
+    },
+    {
+      "Sid": "KillSwitchIsNotMine",
+      "Effect": "Deny",
+      "NotAction": ["dynamodb:GetItem", "dynamodb:DescribeTable"],
+      "Resource": ["${control_arn}", "${control_arn}/*"]
+    }

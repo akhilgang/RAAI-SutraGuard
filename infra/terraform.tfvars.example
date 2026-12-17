@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+alert_email = "you@example.com"   # budget alerts and alarms
+
+# Optional: let your own agents call the gateway. Keys are agent ids with a policy file.
+# agent_callers = {
+#   "support-bot" = ["arn:aws:sts::123456789012:assumed-role/support-bot-role/*"]
+# }

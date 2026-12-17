@@ -1,27 +1,37 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import boto3
 import pytest
 from conftest import CTX, GOOD_APPROVAL, call, with_priors
+from moto import mock_aws
 
+from gateway.stores import (
+    DynamoDBApprovalStore,
+    DynamoDBAuditStore,
+    DynamoDBExposureLedger,
+    create_tables,
+)
 from sutraguard.approvals import (
     ApprovalError,
     ApprovalService,
     ApprovalStatus,
+    ApprovalStore,
     InMemoryApprovalStore,
     SQLiteApprovalStore,
     args_hash,
 )
 from sutraguard.audit.chain import AuditLog, verify
-from sutraguard.audit.store import InMemoryAuditStore
+from sutraguard.audit.store import AuditStore, InMemoryAuditStore
 from sutraguard.guard import Guard
 from sutraguard.killswitch import InMemoryKillSwitch
 from sutraguard.policy.engine import PolicyEngine, Verdict
 from sutraguard.policy.models import AgentPolicy
-from sutraguard.policy.state import InMemoryExposureLedger
+from sutraguard.policy.state import ExposureLedger, InMemoryExposureLedger
 
 
 class Clock:
@@ -32,15 +42,41 @@ class Clock:
         return self.now
 
 
-@pytest.fixture(params=["memory", "sqlite"])
-def env(request: pytest.FixtureRequest, policy: AgentPolicy, tmp_path: Path) -> dict[str, Any]:
-    store = (
+@pytest.fixture(params=["memory", "sqlite", "dynamodb"])
+def env(
+    request: pytest.FixtureRequest,
+    policy: AgentPolicy,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[dict[str, Any]]:
+    if request.param == "dynamodb":
+        for k, v in (
+            ("AWS_ACCESS_KEY_ID", "t"),
+            ("AWS_SECRET_ACCESS_KEY", "t"),
+            ("AWS_DEFAULT_REGION", "ap-south-1"),
+        ):
+            monkeypatch.setenv(k, v)
+        with mock_aws():
+            client = boto3.client("dynamodb", region_name="ap-south-1")
+            create_tables(client, audit="audit", state="state")
+            yield _env(
+                policy,
+                DynamoDBApprovalStore("state", client),
+                DynamoDBAuditStore("audit", client),
+                DynamoDBExposureLedger("state", client),
+            )
+        return
+    store: ApprovalStore = (
         InMemoryApprovalStore()
         if request.param == "memory"
         else SQLiteApprovalStore(tmp_path / "state.db")
     )
-    audit = InMemoryAuditStore()
-    ledger = InMemoryExposureLedger()
+    yield _env(policy, store, InMemoryAuditStore(), InMemoryExposureLedger())
+
+
+def _env(
+    policy: AgentPolicy, store: ApprovalStore, audit: AuditStore, ledger: ExposureLedger
+) -> dict[str, Any]:
     ks = InMemoryKillSwitch()
     engine = with_priors(PolicyEngine(policy, exposure_ledger=ledger))
     guard = Guard(engine, AuditLog(audit), kill_switch=ks)
@@ -97,7 +133,11 @@ def test_happy_path(env: dict[str, Any]) -> None:
     done = svc.execute(req.id, tool, CTX)
     assert done.status is ApprovalStatus.EXECUTED
     assert ran == [req.args]
-    actions = [r["data"].get("action") for r in env["audit"].rows if r["event_type"] == "approval"]
+    actions = [
+        r["data"].get("action")
+        for r in env["audit"].iter_records()
+        if r["event_type"] == "approval"
+    ]
     assert actions == ["submitted", "approved", "executed"]
     assert verify(env["audit"]).ok
 
@@ -227,7 +267,7 @@ def test_tool_failure_marks_failed(env: dict[str, Any]) -> None:
 
     done = env["svc"].execute(req.id, boom, CTX)
     assert done.status is ApprovalStatus.FAILED
-    results = [r for r in env["audit"].rows if r["event_type"] == "tool_result"]
+    results = [r for r in env["audit"].iter_records() if r["event_type"] == "tool_result"]
     assert results[-1]["data"]["ok"] is False
 
 
@@ -252,3 +292,49 @@ def test_unknown_id_and_duplicates(env: dict[str, Any]) -> None:
         env["store"].create(req)
     assert [r.id for r in env["store"].list()] == [req.id]
     assert env["store"].list(ApprovalStatus.APPROVED) == []
+
+
+def test_remote_claim_and_report(env: dict[str, Any]) -> None:
+    svc: ApprovalService = env["svc"]
+    req = _approved(env)
+    with pytest.raises(ApprovalError, match="not the ones"):
+        svc.claim(req.id, {**req.args, "amount_inr": 2_000_000}, CTX)
+    with pytest.raises(ApprovalError, match="not executing"):
+        svc.report(req.id, ok=True)
+    claimed = svc.claim(req.id, req.args, CTX)
+    assert claimed.status is ApprovalStatus.EXECUTING
+    with pytest.raises(ApprovalError, match="executing, not approved"):
+        svc.claim(req.id, req.args, CTX)  # can't be claimed twice
+    done = svc.report(req.id, ok=True, output={"loan": "sanctioned"})
+    assert done.status is ApprovalStatus.EXECUTED
+    actions = [
+        r["data"].get("action")
+        for r in env["audit"].iter_records()
+        if r["event_type"] == "approval"
+    ]
+    assert actions == ["submitted", "approved", "claimed", "executed"]
+
+    failed = _approved_second(env)
+    svc.claim(failed.id, failed.args, CTX)
+    out = svc.report(failed.id, ok=False, error="LOS timeout")
+    assert out.status is ApprovalStatus.FAILED
+    assert "LOS timeout" in (out.result_summary or "")
+
+
+def _approved_second(env: dict[str, Any]) -> Any:
+    req = submit(env, amount=100_000, run_id="run-2")
+    return env["svc"].decide(
+        req.id,
+        reviewer_id="priya",
+        reviewer_role="credit_officer",
+        approve=True,
+        rationale="Within policy on all rules.",
+    )
+
+
+def test_remote_claim_blocked_by_kill_switch(env: dict[str, Any]) -> None:
+    req = _approved(env)
+    env["ks"].suspend("loansathi", "incident", "risk.head")
+    out = env["svc"].claim(req.id, req.args, CTX)
+    assert out.status is ApprovalStatus.FAILED
+    assert "suspended" in (out.result_summary or "")

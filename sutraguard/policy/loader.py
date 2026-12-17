@@ -37,10 +37,15 @@ def load_policy(path: str | Path) -> AgentPolicy:
         text = p.read_text(encoding="utf-8")
     except OSError as exc:
         raise PolicyError(f"cannot read policy file {p}: {exc}") from exc
+    return parse_policy_text(text, str(p))
+
+
+def parse_policy_text(text: str, source: str = "policy") -> AgentPolicy:
+    """Parse policy YAML held in memory (e.g. fetched from S3)."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise PolicyError(f"invalid YAML in {p}: {exc}") from exc
+        raise PolicyError(f"invalid YAML in {source}: {exc}") from exc
     return parse_policy(data)
 
 
@@ -81,4 +86,24 @@ def lint_policy(policy: AgentPolicy, today: date | None = None) -> list[LintFind
             findings.append(LintFinding("info", name, "autonomous tool has no rate limit"))
         if not rule.args and not rule.allow_extra_args:
             findings.append(LintFinding("info", name, "tool takes no arguments"))
+    todo = [path for path, text in _texts(policy.model_dump(mode="json")) if "TODO" in text]
+    if todo:
+        findings.append(
+            LintFinding(
+                "warning",
+                None,
+                f"{len(todo)} field(s) still say TODO: {', '.join(todo[:5])}"
+                + (" ..." if len(todo) > 5 else ""),
+            )
+        )
     return findings
+
+
+def _texts(value: Any, path: str = "") -> list[tuple[str, str]]:
+    if isinstance(value, str):
+        return [(path, value)]
+    if isinstance(value, dict):
+        return [x for k, v in value.items() for x in _texts(v, f"{path}.{k}" if path else k)]
+    if isinstance(value, list):
+        return [x for i, v in enumerate(value) for x in _texts(v, f"{path}[{i}]")]
+    return []

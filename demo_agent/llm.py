@@ -120,6 +120,17 @@ def _transient(exc: Exception) -> bool:
     return isinstance(exc, openai.APIStatusError) and exc.status_code >= 500
 
 
+# Sinks for one record per LLM call, keyed with OpenTelemetry GenAI semantic-convention names
+# (gen_ai.*). The Lambda handlers register one that writes a JSON log line; a real OTel
+# exporter can be plugged in the same way. Prompts and completions are never included.
+TELEMETRY_SINKS: list[Callable[[dict[str, Any]], None]] = []
+
+
+def _emit(record: dict[str, Any]) -> None:
+    for sink in TELEMETRY_SINKS:
+        sink(record)
+
+
 class ChatRouter:
     def __init__(
         self,
@@ -153,9 +164,24 @@ class ChatRouter:
                 continue
             chat = self._factory(cfg, key).bind_tools(list(tools))
             for attempt in range(self.max_retries + 1):
+                started = time.monotonic()
+                span: dict[str, Any] = {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.provider.name": cfg.provider,
+                    "gen_ai.request.model": cfg.model,
+                    "sutraguard.prompt_hash": phash,
+                    "sutraguard.attempt": attempt,
+                }
                 try:
                     msg = chat.invoke(list(messages))
                 except Exception as exc:
+                    _emit(
+                        span
+                        | {
+                            "error.type": type(exc).__name__,
+                            "duration_ms": round((time.monotonic() - started) * 1000),
+                        }
+                    )
                     label = f"{cfg.provider}/{cfg.model}: {type(exc).__name__}"
                     if _transient(exc) and attempt < self.max_retries:
                         delay = _retry_after(exc) or self.base_delay * (2**attempt)
@@ -170,6 +196,18 @@ class ChatRouter:
                     break
                 attempts.append(f"{cfg.provider}/{cfg.model}: ok")
                 usage: dict[str, Any] = dict(msg.usage_metadata or {})
+                _emit(
+                    span
+                    | {
+                        "gen_ai.response.model": msg.response_metadata.get("model_name"),
+                        "gen_ai.usage.input_tokens": usage.get("input_tokens"),
+                        "gen_ai.usage.output_tokens": usage.get("output_tokens"),
+                        "gen_ai.response.finish_reasons": [
+                            msg.response_metadata.get("finish_reason")
+                        ],
+                        "duration_ms": round((time.monotonic() - started) * 1000),
+                    }
+                )
                 return RouterResult(
                     message=msg,
                     model=ModelInfo(

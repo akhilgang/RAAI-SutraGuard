@@ -37,6 +37,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from sutraguard import raai
+from sutraguard._fs import ensure_parent as _ensure_parent
 from sutraguard.audit.record import EventType
 from sutraguard.canonical import canonical_json, sha256_hex
 from sutraguard.guard import Guard, context_snapshot
@@ -53,6 +54,7 @@ class ApprovalError(Exception):
 class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
+    EXECUTING = "executing"  # claimed by a remote agent that runs the tool itself
     REJECTED = "rejected"
     EXPIRED = "expired"
     EXECUTED = "executed"
@@ -140,6 +142,7 @@ class InMemoryApprovalStore:
 class SQLiteApprovalStore:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
+        _ensure_parent(self.path)
         with self._conn() as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, status TEXT NOT NULL,"
@@ -342,6 +345,54 @@ class ApprovalService:
         )
         return self._finish(req, ok=True, summary=str(output)[:300])
 
+    # ------------------------------------------------------------------ remote execution
+
+    def claim(
+        self, approval_id: str, args: Mapping[str, Any], fresh_context: Mapping[str, Any]
+    ) -> ApprovalRequest:
+        """For agents that run the tool in their own process (via the HTTP gateway).
+
+        The agent sends the arguments it is about to use. They must hash to what the reviewer
+        approved, and the kill switch and policy are re-checked, before the approval moves to
+        ``executing``. If the re-check fails the approval ends ``failed`` and the agent must
+        not run the tool. The agent then reports the outcome with :meth:`report`.
+        """
+        req = self._get(approval_id)
+        if req.status is not ApprovalStatus.APPROVED:
+            raise ApprovalError(f"approval {req.id} is {req.status.value}, not approved")
+        if args_hash(args) != req.args_hash:
+            raise ApprovalError("these arguments are not the ones the reviewer approved")
+        call = ToolCall(req.agent_id, req.tool, req.args, req.run_id, dict(fresh_context))
+        check = self.guard.recheck_approved(call, req.id, req.reviewer_id or "unknown")
+        if not check.allowed:
+            return self._finish(
+                req, ok=False, summary="blocked at execution: " + "; ".join(check.decision.reasons)
+            )
+        updated = req.model_copy(update={"status": ApprovalStatus.EXECUTING})
+        if not self.store.transition(updated, ApprovalStatus.APPROVED):
+            raise ApprovalError(f"approval {req.id} was claimed by someone else")
+        self._audit(updated, "claimed", actor=f"agent:{req.agent_id}")
+        return updated
+
+    def report(
+        self, approval_id: str, *, ok: bool, output: Any = None, error: str | None = None
+    ) -> ApprovalRequest:
+        """Record the outcome of a claimed approval."""
+        req = self._get(approval_id)
+        if req.status is not ApprovalStatus.EXECUTING:
+            raise ApprovalError(f"approval {req.id} is {req.status.value}, not executing")
+        call = ToolCall(req.agent_id, req.tool, req.args, req.run_id, dict(req.context))
+        self.guard.record_result(
+            call,
+            ok=ok,
+            output=output if ok else None,
+            error=None if ok else (error or "reported as failed"),
+            actor=f"agent:{req.agent_id}",
+            extra={"approval_id": req.id},
+        )
+        summary = str(output)[:300] if ok else f"tool failed: {(error or '')[:200]}"
+        return self._finish(req, ok=ok, summary=summary, expected=ApprovalStatus.EXECUTING)
+
     def expire_due(self) -> list[ApprovalRequest]:
         expired = []
         for req in self.store.list(ApprovalStatus.PENDING):
@@ -367,7 +418,14 @@ class ApprovalService:
             self._audit(updated, "expired", actor="system:approvals")
         return updated
 
-    def _finish(self, req: ApprovalRequest, *, ok: bool, summary: str) -> ApprovalRequest:
+    def _finish(
+        self,
+        req: ApprovalRequest,
+        *,
+        ok: bool,
+        summary: str,
+        expected: ApprovalStatus = ApprovalStatus.APPROVED,
+    ) -> ApprovalRequest:
         updated = req.model_copy(
             update={
                 "status": ApprovalStatus.EXECUTED if ok else ApprovalStatus.FAILED,
@@ -375,7 +433,7 @@ class ApprovalService:
                 "result_summary": summary,
             }
         )
-        if not self.store.transition(updated, ApprovalStatus.APPROVED):
+        if not self.store.transition(updated, expected):
             raise ApprovalError(f"approval {req.id} changed during execution")
         if not ok:
             self.guard.engine.exposure_ledger.release(req.id)

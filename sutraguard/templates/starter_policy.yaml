@@ -1,0 +1,86 @@
+# SutraGuard policy for {agent_id}. Written by `sutraguard init`; edit every TODO.
+#
+# Anything not listed under `tools` is denied (fail closed). Check it with:
+#     sutraguard policy check policies/{agent_id}.yaml
+
+schema_version: 1
+
+agent:
+  id: {agent_id}
+  name: {agent_name}
+  version: 0.1.0
+  purpose: >-
+    TODO: one or two sentences on what the agent does and for whom.
+  scope: >-
+    TODO: what is in and out of scope, and what the agent may never decide on its own.
+  owner:
+    name: TODO accountable owner
+    role: First-line AI owner (RAAI para 33(i))
+    contact: owner@example.invalid
+  lifecycle_stage: development
+  autonomy_level: recommend
+  model:
+    primary: {{provider: groq, name: openai/gpt-oss-120b}}
+    fallbacks: []
+  dependencies:
+    - {{name: SutraGuard, kind: service, external: false, notes: "Policy enforcement, approvals, kill switch, audit."}}
+  testing_status: "Not yet tested."
+  changelog:
+    - {{date: {today}, version: 0.1.0, summary: "Initial policy from sutraguard init.", material: true}}
+
+# RAAI paras 35-38. Set customer_credit_impact true for anything that affects access to credit;
+# the risk tier must then be high.
+materiality:
+  customers_affected: TODO who is affected
+  customer_credit_impact: false
+  cost_of_incorrect_output: medium
+  data_sensitivity: medium
+  reversibility: medium
+  autonomy: medium
+  systemic_implications: low
+
+risk_tier: medium
+risk_tier_rationale: >-
+  TODO: why this tier, in terms of impact on customers and how reversible mistakes are.
+
+default_decision: forbidden
+
+roles:
+  reviewer: {{level: 1}}
+
+tools:
+  # A read-only lookup the agent may run on its own.
+  lookup_record:
+    tier: autonomous
+    description: TODO read-only lookup.
+    rationale: Read-only, no customer-facing effect.
+    review_by: {review_by}
+    reversible: true
+    args:
+      record_id: {{type: string, pattern: "^[A-Z0-9-]{{3,40}}$"}}
+    rate_limit: {{max_calls: 10, per_seconds: 300, scope: run}}
+
+  # Anything customer-facing or hard to undo waits for a person (RAAI para 140).
+  send_customer_message:
+    tier: needs_approval
+    approver_role: reviewer
+    description: Send a message to the customer.
+    rationale: Customer-facing and can't be unsent, so a person checks every message.
+    review_by: {review_by}
+    reversible: false
+    args:
+      message: {{type: string, min_length: 20, max_length: 2000}}
+    content_checks:
+      arg: message
+      checks: [ai_disclosure, human_channel, no_pii]
+    rate_limit: {{max_calls: 3, per_seconds: 3600, scope: run}}
+
+  # Listed so the decision is explicit and every attempt is logged.
+  move_money:
+    tier: forbidden
+    description: Move funds.
+    rationale: Never an agent action.
+    review_by: {review_by}
+    reversible: false
+    args:
+      amount_inr: {{type: number, min: 0}}

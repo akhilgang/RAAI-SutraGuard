@@ -35,7 +35,6 @@ from demo_agent.runner import (
 )
 from demo_agent.scripted import ScriptedUnderwriter
 from sutraguard.approvals import ApprovalError, ApprovalStatus
-from sutraguard.killswitch import SQLiteKillSwitch
 
 
 def load_dotenv(path: Path = Path(".env")) -> None:
@@ -183,7 +182,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     blocked = ls.guard.kill_switch_decision(ls.policy.agent.id)
     _p("kill switch: " + ("SUSPENDED - " + "; ".join(blocked.reasons) if blocked else "active"))
     if blocked is None:
-        tools = SQLiteKillSwitch(ls.home / "control.db").state(ls.policy.agent.id).suspended_tools
+        tools = ls.kill_state().suspended_tools
         _p("suspended tools: " + (", ".join(sorted(tools)) or "none"))
     pending = ls.approvals.store.list(ApprovalStatus.PENDING)
     _p(f"pending approvals: {len(pending)}")

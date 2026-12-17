@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
 
+from sutraguard._fs import ensure_parent as _ensure_parent
 from sutraguard.canonical import canonical_json
 
 
@@ -77,6 +78,7 @@ BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 class SQLiteAuditStore:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
+        _ensure_parent(self.path)
         self._local = threading.local()
         with self._conn() as conn:
             conn.executescript(_SCHEMA)

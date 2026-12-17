@@ -155,7 +155,7 @@ controls:
     section: V-F Monitoring and Continuous Improvement
     asks: Monitor performance, anomalies, bias, feedback, security events, dependency changes after deployment.
     control: {id: SG-MON-01, name: Runtime metrics from audit stream}
-    evidence: refusal / approval / error rate, latency, cost series
+    evidence: dashboard metrics (decisions, denial and approval rates, top denial rules, fallbacks) from the verified audit stream; CloudWatch alarms; per-LLM-call telemetry with OpenTelemetry GenAI attribute names
     milestone: M5
     target: partial   # no outcome or bias monitoring without real loan performance data
   - para: 95
@@ -310,9 +310,9 @@ controls:
     control:
       - {id: SG-AUD-01, name: Tamper-evident hash-chained audit log + verify CLI}
       - {id: SG-KILL-01, name: Kill switch stored outside agent process; agent IAM role denied write}
-    evidence: verify CLI output; per-run audit trail (`sutraguard log --run-id`); drill records; IAM deny test proving the agent cannot unset the flag (M5)
+    evidence: verify CLI output; per-run audit trail (`sutraguard log --run-id`); drill records; explicit IAM Deny on kill-switch writes for every non-admin role, checked offline (tests/test_iam_policies.py) and live from each function's own identity (`infra/deploy.py prove-iam`); audit table append-only by IAM; anchors under S3 Object Lock
     milestone: M1 (audit) / M2 (kill switch local) / M5 (IAM-enforced)
-    target: partial   # met once the M5 IAM deny test lands; locally the store is only code-separated
+    target: partial   # met on the AWS deployment once prove-iam passes; in local-only use the store is only code-separated
   - para: 143
     section: VII-B
     asks: Consider reliability/currency of external sources and connected tools.
@@ -377,9 +377,9 @@ controls:
     section: IX-A
     asks: Detect attempts to bypass safeguards or push the system beyond its boundaries.
     control: {id: SG-POL-01 + SG-MON-02}
-    evidence: bypass attempts logged with matched rule (M1-M3); deny-rate spike alarm (M5)
+    evidence: bypass attempts logged with matched rule (M1-M3); deny-spike CloudWatch alarm (>25/hour, email) and unregistered-caller alarm on AWS (M5)
     milestone: M3 / M5
-    target: partial
+    target: partial   # detection of novel bypasses beyond policy rules is not claimed
   - para: 159
     section: IX-B Adversarial Testing and Red Teaming
     asks: Adversarial testing - circumvent safeguards, manipulate inputs, unsafe/discriminatory outputs, extract data, exploit connected systems.
@@ -419,18 +419,18 @@ controls:
     section: IX-C
     asks: Periodically test fallback, suspension and recovery so critical services continue without AI.
     control: {id: SG-KILL-03, name: Scheduled kill-switch drill}
-    evidence: drill records (time-to-suspend, fallback served, pre-approved action blocked, single-tool isolation, recovery time); scheduled runs in M5
+    evidence: drill records (time-to-suspend, fallback served, pre-approved action blocked, single-tool isolation, recovery time); weekly EventBridge-scheduled drill with a failed-drill alarm on AWS (M5)
     milestone: M4 / M5
-    target: partial   # drill exists and is recorded; not yet scheduled
+    target: partial   # met on the AWS deployment (scheduled); local use relies on someone running the drill
 
   # ---------------- Guidance X: Monitoring, incidents ----------------
   - para: 166
     section: X-A Monitoring and Validation
     asks: Ongoing monitoring; retain enough information to investigate and correct.
     control: {id: SG-AUD-01 + SG-MON-01}
-    evidence: append-only hash-chained log locally (M1); retention policy and S3 export in M5
+    evidence: append-only hash-chained log locally (M1); on AWS a daily export to S3 with Object Lock retention, verified against the previous anchor, with a failed-verification alarm (M5)
     milestone: M1 / M5
-    target: partial   # retention and export come with AWS (M5)
+    target: partial   # retention period is a deployment choice (30 days by default), not a regulatory one
   - para: 167
     section: X-A
     asks: Detect risk-profile change needing revalidation or suspension; escalate repeated findings promptly.

@@ -1,0 +1,43 @@
+    {
+      "Sid": "OwnLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "${log_group_arn}:*"
+    },
+    {
+      "Sid": "AuditAppendAndRead",
+      "Effect": "Allow",
+      "Action": ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"],
+      "Resource": "${audit_arn}"
+    },
+    {
+      "Sid": "AuditIsAppendOnly",
+      "Effect": "Deny",
+      "NotAction": ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DescribeTable"],
+      "Resource": ["${audit_arn}", "${audit_arn}/*"]
+    },
+    {
+      "Sid": "EngineState",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"],
+      "Resource": ["${state_arn}", "${state_arn}/index/gsi1"]
+    },
+    {
+      "Sid": "PiiKey",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": ${ssm_params}
+    },
+    {
+      "Sid": "DecryptViaSsmOnly",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "ssm.${region}.amazonaws.com"}}
+    },
+    {
+      "Sid": "ReadPolicies",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "${bucket_arn}/policies/*"
+    }

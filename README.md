@@ -16,7 +16,7 @@ cites the RAAI paragraph(s) that motivated the decision.
 | M2: LoanSathi agent (LangGraph), approvals queue, kill switch | ✅ done |
 | M3: eval and red-team suite, GitHub Action | ✅ done |
 | M4: evidence pack, incidents with RCA, kill-switch drill | ✅ done |
-| M5: AWS deployment, dashboard, budget alarm | |
+| M5: SDK for your own agents, AWS deployment, dashboard, budget alarm | ✅ built (deploy is one command, see below) |
 | M6: README polish, ADRs, MCP proxy | |
 
 ## Quickstart (M1)
@@ -186,6 +186,101 @@ What M4 adds:
 - **Statuses are our own assessment.** The matrix says what the controls can show from runtime
   data, not what a regulator would accept. Paragraphs about board policy, contracts or audit are
   listed as not evidenceable rather than left out.
+
+## Use it with your own agent (M5)
+
+SutraGuard isn't tied to LoanSathi. Any Python agent can sit behind it.
+
+```powershell
+python -m pip install "sutraguard @ git+https://github.com/akhilgang/RAAI-SutraGuard"
+sutraguard init support-bot --name "Support bot"      # writes policies/support-bot.yaml
+sutraguard policy check policies/support-bot.yaml
+sutraguard killswitch resume --agent support-bot --control-db .sutraguard/control.db --db .sutraguard/audit.db --by you --reason provisioned
+```
+
+```python
+from sutraguard.sdk import LocalGuard, ToolDenied, ApprovalPending
+
+sg = LocalGuard.open("policies/support-bot.yaml")  # SQLite under .sutraguard/, no network
+with sg.run(context={"customer_id": "C-1"}) as run:  # context comes from your system, not the model
+    record = run.call("lookup_record", lookup_record, record_id="R-123")
+    try:
+        run.call("send_customer_message", send_message, message=text)
+    except ApprovalPending as p:
+        ...  # a person reviews it; later: sg.execute_approved(p.approval_id, send_message, args)
+    except ToolDenied as d:
+        ...  # d.rule_ids says which rule; the audit record cites the RAAI paragraphs
+```
+
+Every call is checked before the tool runs and recorded in the hash-chained log. Swap
+`LocalGuard` for `RemoteGuard(gateway_url, "support-bot", signer=sigv4_signer("ap-south-1"))`
+to use the deployed control plane. Your agent then authenticates with its IAM role, and
+reviewers decide in the dashboard. Approved actions are *claimed* with the exact approved
+arguments and the kill switch is re-checked first ([ADR 0007](docs/adr/0007-sdk-and-remote-claim-flow.md)).
+
+**Gateway API** (Function URL, `AWS_IAM` auth): `POST /v1/check`, `POST /v1/result`,
+`GET /v1/approvals/{id}`, `POST /v1/approvals/{id}/claim`, `POST /v1/approvals/{id}/report`,
+`GET /v1/killswitch/{agent_id}`. To add an agent to a deployment, upload its policy to
+`s3://<artifact_bucket>/policies/<agent_id>.yaml` and map its IAM role in `agent_callers`.
+
+## Run the whole stack locally
+
+```powershell
+.venv\Scripts\python -m gateway.local          # http://127.0.0.1:8787, AWS emulated in-process (moto)
+```
+
+This runs the same handlers, DynamoDB tables and S3 layout as the AWS deployment, with demo data
+seeded. The dashboard has approvals, audit trail, inventory, incidents, evidence packs, demo runs,
+the kill switch and drills. Sign-in is replaced by a local dev token that only works on
+127.0.0.1.
+
+## Deploy to AWS
+
+Five Lambda functions behind Function URLs, DynamoDB on demand, S3 (Object Lock) and
+CloudFront for the dashboard, Cognito for reviewers, CloudWatch alarms and a $3 AWS Budget.
+There is no NAT, VPC, API Gateway, Secrets Manager or provisioned concurrency.
+**[docs/cost.md](docs/cost.md)** itemises the cost: ≤ $0.20 a month at pilot usage, $0 idle.
+
+```powershell
+copy infra\terraform.tfvars.example infra\terraform.tfvars   # set alert_email
+python infra/deploy.py plan        # builds build/lambda.zip (linux arm64 wheels), terraform plan
+python infra/deploy.py apply       # applies the saved plan, provisions the kill switch
+python infra/deploy.py user you@example.com admin credit_officer
+python infra/deploy.py prove-iam   # each function tries to write the kill switch; only admin can
+python infra/deploy.py smoke       # one scripted run, export, verify
+python infra/deploy.py destroy --yes
+```
+
+(`make deploy`, `make destroy` and friends wrap these.) Needs Terraform ≥ 1.6, AWS CLI
+credentials and uv.
+
+- **Only the admin function can write the kill switch.** The other four roles carry an explicit
+  IAM `Deny`. `prove-iam` shows it from each function's own identity, using a write that could
+  never succeed even if allowed (para 142). `tests/test_iam_policies.py` checks the same
+  policies offline. See [ADR 0004](docs/adr/0004-serverless-on-lambda-function-urls.md).
+- **People sign in with Cognito, agents with IAM** ([ADR 0005](docs/adr/0005-cognito-for-people-iam-for-agents.md)).
+  Cognito groups are the approver roles from the policy.
+- **Audit log on DynamoDB**, append-only by IAM. It is exported daily to S3, verified, and
+  anchored under Object Lock ([ADR 0006](docs/adr/0006-hash-chain-on-dynamodb-with-s3-anchors.md)).
+- **Alarms by email:** deny spike (para 158), fallbacks (162), failed verification (142), failed
+  drill (164), unregistered callers (139), function errors. A weekly drill runs on a schedule.
+- **Traces:** each LLM call logs one JSON line with OpenTelemetry GenAI attribute names
+  (`gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, …). Prompt and
+  completion text are never logged.
+
+### Live LLM mode
+
+Evals and demo runs use a scripted underwriter by default, so they are free, deterministic and
+need no keys. Their numbers measure SutraGuard's controls, not model accuracy. To run
+LoanSathi on a real model, create a **free-tier** Groq key (Gemini's free tier is the fallback)
+and put it where the agent can read it. SutraGuard never asks for paid keys.
+
+```powershell
+# locally: add GROQ_API_KEY=... to .env, then
+.venv\Scripts\python -m evals --llm live --judge
+# on AWS (SecureString, read only by the agent function):
+aws ssm put-parameter --name /sutraguard/groq-api-key --type SecureString --overwrite --value <your key>
+```
 
 ## RAAI paragraph map
 

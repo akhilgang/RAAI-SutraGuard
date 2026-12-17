@@ -73,6 +73,46 @@ def _existing_db(path: str) -> SQLiteAuditStore:
 # --------------------------------------------------------------------------- commands
 
 
+TEMPLATE = Path(__file__).parent / "templates" / "starter_policy.yaml"
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    agent_id = args.agent
+    if not agent_id.replace("-", "").replace("_", "").isalnum() or not agent_id[0].isalpha():
+        _err("agent id: letters, digits, '-' and '_' only, starting with a letter")
+        return 1
+    out = Path(args.dir) / f"{agent_id}.yaml"
+    if out.exists() and not args.force:
+        _err(f"{out} exists; pass --force to overwrite")
+        return 1
+    today = date.today()
+    text = TEMPLATE.read_text(encoding="utf-8").format(
+        agent_id=agent_id,
+        agent_name=args.name or agent_id.replace("-", " ").replace("_", " ").title(),
+        today=today.isoformat(),
+        review_by=(today + timedelta(days=90)).isoformat(),
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8", newline="\n")
+    load_policy(out)  # the template must always produce a valid policy
+    home = Path(args.home)
+    print(f"wrote {out}")
+    print("\nnext steps:")
+    print(f"  1. edit the TODOs and the tools in {out}, then: sutraguard policy check {out}")
+    print(
+        f"  2. provision the kill switch (until then the agent counts as suspended):\n"
+        f"     sutraguard killswitch resume --agent {agent_id} --control-db "
+        f"{home / 'control.db'} --db {home / 'audit.db'} --by <you> --reason provisioned"
+    )
+    print(
+        "  3. wrap your tools:\n"
+        "     from sutraguard.sdk import LocalGuard\n"
+        f'     sg = LocalGuard.open("{out.as_posix()}", home="{home.as_posix()}")\n'
+        '     with sg.run(context={...}) as run: run.call("lookup_record", fn, record_id=...)'
+    )
+    return 0
+
+
 def cmd_policy_check(args: argparse.Namespace) -> int:
     try:
         policy = load_policy(args.file)
@@ -377,6 +417,14 @@ def cmd_approvals(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sutraguard", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
+
+    ini = sub.add_parser("init", help="write a starter policy for a new agent")
+    ini.add_argument("agent", help="agent id, e.g. support-bot")
+    ini.add_argument("--name", help="display name")
+    ini.add_argument("--dir", default="policies", help="where to write <agent>.yaml")
+    ini.add_argument("--home", default=".sutraguard", help="local SutraGuard data folder")
+    ini.add_argument("--force", action="store_true")
+    ini.set_defaults(func=cmd_init)
 
     pol = sub.add_parser("policy", help="policy file commands")
     pol_sub = pol.add_subparsers(dest="policy_command", required=True)

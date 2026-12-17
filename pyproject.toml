@@ -21,6 +21,7 @@ agent = [
 ]
 aws = [
     "boto3>=1.45.1",
+    "PyJWT[crypto]>=2.10",
 ]
 
 [dependency-groups]
@@ -51,12 +52,13 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+"infra/**" = ["S603", "S607", "T201"]  # build/deploy tooling: fixed argv, prints progress
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
-files = ["sutraguard", "gateway", "demo_agent", "evals"]
+files = ["sutraguard", "gateway", "demo_agent", "evals", "infra"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

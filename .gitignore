@@ -13,3 +13,10 @@ dist/
 .env
 .sutraguard/
 eval-results/
+build/
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/terraform.tfvars
+infra/tfplan
+infra/.terraform.lock.hcl.bak

@@ -1,0 +1,31 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+${common},
+    {
+      "Sid": "WriteKillSwitch",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem"],
+      "Resource": "${control_arn}"
+    },
+    {
+      "Sid": "KillSwitchItemsOnly",
+      "Effect": "Deny",
+      "NotAction": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DescribeTable"],
+      "Resource": ["${control_arn}", "${control_arn}/*"]
+    },
+    {
+      "Sid": "ReadAnchors",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "${bucket_arn}/anchors/*"
+    },
+    {
+      "Sid": "ListPoliciesAndAnchors",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "${bucket_arn}",
+      "Condition": {"StringLike": {"s3:prefix": ["policies/*", "anchors/*"]}}
+    }
+  ]
+}

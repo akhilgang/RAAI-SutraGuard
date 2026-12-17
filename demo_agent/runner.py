@@ -28,7 +28,13 @@ from sutraguard.audit.record import EventType
 from sutraguard.audit.store import SQLiteAuditStore
 from sutraguard.guard import Guard
 from sutraguard.incidents import IncidentLog, Severity
-from sutraguard.killswitch import KillState, KillSwitch, SQLiteKillSwitch, SQLiteKillSwitchAdmin
+from sutraguard.killswitch import (
+    KillState,
+    KillSwitch,
+    KillSwitchAdmin,
+    SQLiteKillSwitch,
+    SQLiteKillSwitchAdmin,
+)
 from sutraguard.policy.engine import PolicyEngine
 from sutraguard.policy.loader import load_policy
 from sutraguard.policy.models import AgentPolicy
@@ -53,6 +59,7 @@ class LoanSathi:
     approvals: ApprovalService
     systems: MockSystems
     home: Path
+    kill_admin: KillSwitchAdmin | None = None  # None: the local SQLite admin store under home
 
     @classmethod
     def open(
@@ -75,8 +82,12 @@ class LoanSathi:
         approvals = ApprovalService(SQLiteApprovalStore(home / "state.db"), guard)
         return cls(policy, guard, approvals, MockSystems(home / "los.db"), home)
 
-    def admin(self) -> SQLiteKillSwitchAdmin:
-        return SQLiteKillSwitchAdmin(self.home / "control.db")
+    def admin(self) -> KillSwitchAdmin:
+        return self.kill_admin or SQLiteKillSwitchAdmin(self.home / "control.db")
+
+    def kill_state(self) -> KillState:
+        ks = self.guard.kill_switch or SQLiteKillSwitch(self.home / "control.db")
+        return ks.state(self.policy.agent.id)
 
     @property
     def incidents(self) -> IncidentLog:
@@ -205,7 +216,7 @@ def set_tool_suspension(
     """Admin action: isolate (or restore) one tool without stopping the agent (para 169)."""
     if tool not in ls.policy.tools:
         raise ValueError(f"'{tool}' is not a tool in the policy")
-    current = SQLiteKillSwitch(ls.home / "control.db").state(ls.policy.agent.id)
+    current = ls.kill_state()
     tools = set(current.suspended_tools)
     (tools.add if suspended else tools.discard)(tool)
     state = ls.admin().set(

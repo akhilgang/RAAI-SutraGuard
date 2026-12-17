@@ -16,6 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from sutraguard._fs import ensure_parent as _ensure_parent
+
 
 @dataclass(frozen=True)
 class KillState:
@@ -35,6 +37,20 @@ class KillSwitch(Protocol):
     def state(self, agent_id: str) -> KillState:
         """Current state. Raise if it can't be determined; the guard fails closed."""
         ...
+
+
+class KillSwitchAdmin(Protocol):
+    """Write side. Only the admin path holds one; the agent's identity must not (para 142)."""
+
+    def set(
+        self,
+        agent_id: str,
+        *,
+        suspended: bool,
+        reason: str,
+        set_by: str,
+        suspended_tools: Iterable[str] | None = None,
+    ) -> KillState: ...
 
 
 class InMemoryKillSwitch:
@@ -137,6 +153,7 @@ class SQLiteKillSwitchAdmin:
     def __init__(self, path: str | Path, clock: Callable[[], datetime] | None = None) -> None:
         self.path = Path(path)
         self._clock = clock or (lambda: datetime.now(UTC))
+        _ensure_parent(self.path)
         conn = sqlite3.connect(self.path)
         try:
             conn.executescript(_KS_SCHEMA)

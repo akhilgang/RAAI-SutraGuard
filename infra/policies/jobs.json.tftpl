@@ -1,0 +1,33 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+${common},
+${deny_killswitch},
+    {
+      "Sid": "WriteExportsAndAnchors",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:PutObjectRetention"],
+      "Resource": ["${bucket_arn}/audit-export/*", "${bucket_arn}/anchors/*"]
+    },
+    {
+      "Sid": "ReadAnchors",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "${bucket_arn}/anchors/*"
+    },
+    {
+      "Sid": "ListPoliciesAndAnchors",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "${bucket_arn}",
+      "Condition": {"StringLike": {"s3:prefix": ["policies/*", "anchors/*"]}}
+    },
+    {
+      "Sid": "CannotUndoAnchors",
+      "Effect": "Deny",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:BypassGovernanceRetention",
+                 "s3:PutBucketObjectLockConfiguration", "s3:PutObjectLegalHold", "s3:PutLifecycleConfiguration"],
+      "Resource": ["${bucket_arn}", "${bucket_arn}/*"]
+    }
+  ]
+}

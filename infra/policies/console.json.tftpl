@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+${common},
+${deny_killswitch},
+    {
+      "Sid": "EvidencePacks",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "${bucket_arn}/evidence/*"
+    },
+    {
+      "Sid": "ReadAnchors",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "${bucket_arn}/anchors/*"
+    },
+    {
+      "Sid": "ListPoliciesAndAnchors",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "${bucket_arn}",
+      "Condition": {"StringLike": {"s3:prefix": ["policies/*", "anchors/*"]}}
+    },
+    {
+      "Sid": "StartDemoRuns",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "${agent_fn_arn}"
+    }
+  ]
+}
